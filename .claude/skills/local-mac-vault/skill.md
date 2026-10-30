@@ -7,18 +7,19 @@ user-invocable: true
 Unified vault interface. Supersedes the older session-summarise skill.
 
 ## Tools
-Read/write: `vault__read` `vault__write` `vault__append` `vault__move` `vault__delete`
-Discover:   `vault__list` `vault__outline` `vault__stats` `vault__tags` `vault__tasks`
-Links:      `vault__links` `vault__backlinks`
-Search:     `vault__section_search` `vault__folder_search` `vault__tags_search`
-            `vault__filename_search` `vault_rag__smart_search` (hybrid FTS + semantic)
-Daily:      `vault__daily_read`
+Run through Bash as `mac <area> <verb>` (JSON output; `--help` lists the arguments).
+Read/write: `mac vault read` `mac vault write` `mac vault append` `mac vault move` `mac vault delete`
+Discover:   `mac vault list` `mac vault outline` `mac vault stats` `mac vault tags` `mac vault tasks`
+Links:      `mac vault links` `mac vault backlinks`
+Search:     `mac vault section_search` `mac vault folder_search` `mac vault tags_search`
+            `mac vault filename_search` `mac vault_rag smart_search` (hybrid FTS + semantic)
+Daily:      `mac vault daily_read`
 
 ## Rules
-- `vault_rag__smart_search` is the one-shot search — prefer it over chaining narrower searches.
+- `mac vault_rag smart_search` is the one-shot search — prefer it over chaining narrower searches.
 - Scratch work goes in `Tmp/` only, never `/tmp/`, and is cleaned up after.
 - Delete via the tool, never a shell `rm`.
-- Confirm before `vault__delete`.
+- Confirm before `mac vault delete`.
 
 ## Naming
 `ALL_CAPS.md` for reference, `YYYY-MM-DD_summary.md` for daily captures,

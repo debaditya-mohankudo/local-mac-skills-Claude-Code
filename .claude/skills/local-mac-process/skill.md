@@ -7,8 +7,9 @@ user-invocable: true
 Inspect and stop processes.
 
 ## Tools and scripts
-- `system__process_list` / `tools/process_list.sh [NAME]`
-- `system__process_kill` / `tools/process_kill.sh PID [SIGNAL]`
+Run through Bash as `mac <area> <verb>` (JSON output; `--help` lists the arguments).
+- `mac system process_list` / `tools/process_list.sh [NAME]`
+- `mac system process_kill` / `tools/process_kill.sh PID [SIGNAL]`
 
 ## Guardrails
 PIDs below 100 are refused, critical system processes are blocked, and a kill

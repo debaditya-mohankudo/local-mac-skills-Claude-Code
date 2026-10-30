@@ -7,7 +7,8 @@ user-invocable: true
 Send a macOS notification.
 
 ## Tools
-- `system__notify` — title and message to Notification Center
+Run through Bash as `mac <area> <verb>` (JSON output; `--help` lists the arguments).
+- `mac system notify` — title and message to Notification Center
 
 ## Rules
 - Keep it to one line; a notification is a signal, not a report.

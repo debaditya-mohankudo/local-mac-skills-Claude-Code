@@ -7,7 +7,8 @@ user-invocable: true
 Manage Apple Reminders.
 
 ## Tools
-`reminders__list` `reminders__create` `reminders__complete` `reminders__delete`
+Run through Bash as `mac <area> <verb>` (JSON output; `--help` lists the arguments).
+`mac reminders list` `mac reminders create` `mac reminders complete` `mac reminders delete`
 
 ## Rules
 - Resolve due dates to absolute values before creating.

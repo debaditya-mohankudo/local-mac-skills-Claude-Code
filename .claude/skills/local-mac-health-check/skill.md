@@ -7,7 +7,8 @@ user-invocable: true
 One-shot system health snapshot.
 
 ## Tools
-`system__battery_status` `system__cpu_status` `system__memory_status`
+Run through Bash as `mac <area> <verb>` (JSON output; `--help` lists the arguments).
+`mac system battery_status` `mac system cpu_status` `mac system memory_status`
 plus `tools/storage_overview.sh` for disk
 
 ## Output

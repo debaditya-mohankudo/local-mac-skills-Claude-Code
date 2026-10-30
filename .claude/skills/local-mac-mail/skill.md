@@ -7,15 +7,16 @@ user-invocable: true
 Read and manage email via Apple Mail.
 
 ## Tools
-`mail__read` `mail__get` `mail__search` `mail__list_mailboxes` `mail__list_drafts`
-`mail__compose` `mail__delete` `mail__move` `mail__add_local_mailbox`
+Run through Bash as `mac <area> <verb>` (JSON output; `--help` lists the arguments).
+`mac mail read` `mac mail get` `mac mail search` `mac mail list_mailboxes` `mac mail list_drafts`
+`mac mail compose` `mac mail delete` `mac mail move` `mac mail add_local_mailbox`
 
 ## Accounts
 Account keys come from `MAIL_ACCOUNTS` in `.env` (`key:uuid:address` triples).
-`local` means "On My Mac" mailboxes. If nothing is configured the tools raise a
+`local` means "On My Mac" mailboxes. If nothing is configured the CLI returns a
 named error — set `MAIL_ACCOUNTS`, do not hardcode addresses.
 
 ## Rules
-- `mail__delete` moves to Trash but is still destructive — confirm first, and list what will go.
-- Prefer `mail__search` over reading a whole mailbox.
+- `mac mail delete` moves to Trash but is still destructive — confirm first, and list what will go.
+- Prefer `mac mail search` over reading a whole mailbox.
 - Summarise; never dump raw message bodies into the response.

@@ -7,10 +7,11 @@ user-invocable: true
 Control Music.app.
 
 ## Tools
-`music__play` `music__pause` `music__next` `music__previous` `music__now_playing`
-`music__volume` `music__search_play` `music__list_playlists` `music__play_playlist`
-`music__play_track` `music__list_tracks`
+Run through Bash as `mac <area> <verb>` (JSON output; `--help` lists the arguments).
+`mac music play` `mac music pause` `mac music next` `mac music previous` `mac music now_playing`
+`mac music volume` `mac music search_play` `mac music list_playlists` `mac music play_playlist`
+`mac music play_track` `mac music list_tracks`
 
 ## Rules
 - This is Music.app, not Spotify — use `/local-mac-spotify` for that.
-- Check `music__now_playing` before reporting what is playing; do not assume.
+- Check `mac music now_playing` before reporting what is playing; do not assume.

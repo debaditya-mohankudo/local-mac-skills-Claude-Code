@@ -7,10 +7,11 @@ user-invocable: true
 Put the Mac to sleep.
 
 ## Tools
-`system__sleep_now` `system__sleep_in` `system__sleep_cancel` `system__sleep_status`
-`system__sleep_winddown`
+Run through Bash as `mac <area> <verb>` (JSON output; `--help` lists the arguments).
+`mac system sleep_now` `mac system sleep_in` `mac system sleep_cancel` `mac system sleep_status`
+`mac system sleep_winddown`
 
 ## Rules
-- Confirm before `system__sleep_now` — unsaved work is lost without warning.
+- Confirm before `mac system sleep_now` — unsaved work is lost without warning.
 - After scheduling, state the time it will fire and how to cancel.
-- Check `system__sleep_status` before scheduling a second timer.
+- Check `mac system sleep_status` before scheduling a second timer.

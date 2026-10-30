@@ -10,6 +10,6 @@ Start a FaceTime call.
 Open a `facetime://` (video) or `facetime-audio://` URL with the resolved handle.
 
 ## Rules
-- Resolve the person with `contacts__search` first, and confirm the number before dialling.
+- Resolve the person with `mac contacts search` first, and confirm the number before dialling.
   A call placed to the wrong person cannot be taken back.
 - State clearly which number and which mode (audio or video) before starting.

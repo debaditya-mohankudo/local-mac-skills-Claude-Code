@@ -7,8 +7,9 @@ user-invocable: true
 Time, alarms, and timers.
 
 ## Tools
-`time__now` `time__alarm` `time__wait` `time__play_sound`
+Run through Bash as `mac <area> <verb>` (JSON output; `--help` lists the arguments).
+`mac time now` `mac time alarm` `mac time wait` `mac time play_sound`
 
 ## Rules
 - Timezone is IST unless stated otherwise.
-- `time__wait` blocks — use it for short countdowns, not long waits.
+- `mac time wait` blocks — use it for short countdowns, not long waits.

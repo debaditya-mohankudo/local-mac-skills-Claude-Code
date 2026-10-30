@@ -9,7 +9,7 @@ Control Finder.
 ## Approach
 Drive Finder with `osascript` — `tell application "Finder"` supports `open`,
 `reveal`, `make new folder`, and `delete` (which moves to Trash).
-Use `system__spotlight_search` to locate a path first when the user names a file
+Use `mac system spotlight_search` to locate a path first when the user names a file
 rather than a path.
 
 ## Rules

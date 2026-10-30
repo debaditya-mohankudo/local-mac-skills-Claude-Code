@@ -7,10 +7,11 @@ user-invocable: true
 Manage Apple Calendar.
 
 ## Tools
-`calendar__list_events` `calendar__get_events_by_date` `calendar__get_upcoming_events`
-`calendar__add_event` `calendar__delete_event` `calendar__get_noise_summary`
+Run through Bash as `mac <area> <verb>` (JSON output; `--help` lists the arguments).
+`mac calendar list_events` `mac calendar get_events_by_date` `mac calendar get_upcoming_events`
+`mac calendar add_event` `mac calendar delete_event` `mac calendar get_noise_summary`
 
 ## Rules
-- Confirm before `calendar__delete_event` — deletions are not recoverable from here.
+- Confirm before `mac calendar delete_event` — deletions are not recoverable from here.
 - Resolve relative dates ("next Tuesday") to absolute dates before calling, and state the resolved date back.
 - Timezone is IST unless the user says otherwise.
