@@ -1,7 +1,11 @@
 # Search architecture and schema documented in vault:
 # Documentation/Tools/VAULT_SECTION_INDEX.md
+import json
+import os
 import re
 import sqlite3
+import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 
@@ -423,3 +427,23 @@ def handle_folder_search(tag: str, limit: int = 20) -> str:
         lines.append(f"  {folder}")
         lines.append(f"    tags: {folder_tags}\n")
     return "\n".join(lines).strip()
+
+
+VAULT_LOG_SCRIPT = Path(os.environ.get(
+    "MAC_VAULT_LOG_SCRIPT",
+    Path.home() / "workspace" / "stock-tracker-mcp" / "scripts" / "vault_file_log.py"))
+
+
+def handle_recent(days: int = 1, kind: str = "both", since: str = "") -> list:
+    """Vault files created, edited or read today or in the last N days, from the vault's file log. kind: created, edited, both, read or all. Run `mac vault_log scan` first to see changes made since the last scan."""
+    if kind not in ("created", "edited", "both", "read", "all"):
+        raise Refused(f"Refused: kind {kind!r} is not created, edited, both, read or all")
+    if not VAULT_LOG_SCRIPT.is_file():
+        raise Refused(f"vault file log script not found: {VAULT_LOG_SCRIPT} (set MAC_VAULT_LOG_SCRIPT)")
+    args = ["--days", str(days), "--kind", kind] + (["--since", since] if since else [])
+    proc = subprocess.run([sys.executable, "-I", str(VAULT_LOG_SCRIPT), "--json", "recent", *args],
+                          capture_output=True, text=True)
+    try:
+        return json.loads(proc.stdout.strip().splitlines()[-1])["rows"]
+    except (IndexError, KeyError, json.JSONDecodeError):
+        raise Refused("vault_file_log gave no result: " + " | ".join(proc.stderr.strip().splitlines()[-3:]))

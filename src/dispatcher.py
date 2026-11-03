@@ -84,7 +84,7 @@ DOMAIN_MAP = {
                                        "links", "backlinks", "daily_read",
                                        "outline", "tags", "tasks", "stats", "section_search",
                                        "folder_search", "tags_search", "filename_search",
-                                       "vault_keyword_hints"]),
+                                       "vault_keyword_hints", "recent"]),
     "time":      ("tools.time_tools", ["now", "alarm", "wait", "cancel", "play_sound"]),
     # The astrology domains (panchang, planets, astrology, aq, gochar) moved to
     # a separate private repository. They read birth data for identifiable
