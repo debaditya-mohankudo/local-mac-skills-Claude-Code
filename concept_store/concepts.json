@@ -47,10 +47,12 @@
         "A Refused raised by a handler itself (vault path containment in tools/vault.py:_inside_vault) is also logged blocked=1. A plain PermissionError (e.g. from the OS) is logged as an ordinary error, blocked=0.",
         "On success the caller sets holder['result']; _FOUND_CHECKS turns it into a nullable `found` flag stored in mcp_tool_calls.found (contacts__search: found = bool(result), handlers return [] for no match).",
         "Gates read mcp_tool_calls via _recent_call: the most recent row for the prerequisite with ok=1, blocked=0 and ts within _GATE_WINDOW_S (120s).",
-        "Arguments listed in _TRUNCATE_KEYS (mail compose body, imessage send message, vault write/append content) are logged to mcp_tool_calls.args_json as a _TRUNCATE_LEN (200) char prefix plus '... [N chars]' when longer than the cutoff; values at or under 200 chars are logged verbatim (task:593321f0)."
+        "Arguments listed in _TRUNCATE_KEYS (mail compose body, imessage send message, vault write/append content) are logged to mcp_tool_calls.args_json as a _TRUNCATE_LEN (200) char prefix plus '... [N chars]' when longer than the cutoff; values at or under 200 chars are logged verbatim (task:593321f0).",
+        "Each mcp_tool_calls row carries nullable result_id (an `id` kwarg first, then a dict result's id, then an x-apple-reminder:// id in a string result) and session_id (CLAUDE_CODE_SESSION_ID, NULL outside a Claude session), so a reminder's create joins to its later update/complete/delete (task:80010ea1).",
+        "log_call(domain, action, kwargs, ok=, error=, ...) writes one row and never raises; a logging failure must not change a caller's output or exit code."
       ],
       "created_at": "2026-08-07T07:38:43.000000+00:00",
-      "description": "Host-agnostic pre/post hook mechanism around every local-mac tool call, run by dispatcher.invoke (used by the MCP tools' _wrap and by the `mac` CLI) rather than relying on external settings.json hooks. Runs pre-check gates that can block a call outright, then logs every call's outcome to tool_hints.sqlite; the gates read that same log.",
+      "description": "Host-agnostic pre/post hook mechanism around every local-mac tool call, run by dispatcher.invoke (used by the MCP tools' _wrap and by the `mac` CLI) rather than relying on external settings.json hooks. Runs pre-check gates that can block a call outright, then logs every call's outcome to tool_hints.sqlite; the gates read that same log. log_call() is the public entry point cli-graph uses for verbs that never reach the dispatcher.",
       "evidence": [
         "src/tool_hooks.py:_PRECHECKS",
         "src/tool_hooks.py:tool_called",
@@ -63,7 +65,11 @@
         "src/dispatcher.py:invoke",
         "tests/test_tool_hooks_gates.py",
         "src/tool_hooks.py:_TRUNCATE_KEYS",
-        "tests/test_tool_hooks_redact.py"
+        "tests/test_tool_hooks_redact.py",
+        "src/tool_hooks.py:log_call",
+        "src/tool_hooks.py:_result_id",
+        "src/tool_hooks.py:_DB_PATH",
+        "tests/test_tool_hooks_log.py"
       ],
       "invariants": [
         "Gate state is the persisted mcp_tool_calls table, shared by every process that logs calls, so a prerequisite met in one process (MCP server or one `mac` invocation) satisfies a gate in another; it survives server restarts but only counts within 120s.",
@@ -71,9 +77,11 @@
         "The 120s window is owned by this repo (_GATE_WINDOW_S); it does not mirror claude-hooks' gate_rules.yaml.",
         "imessage__send requires a contacts__search within 120s whose found flag is True; mail__delete requires a mail__read within 120s (presence only).",
         "Table schema (including the `found` column ALTER) is ensured once per process per DB path (_SCHEMA_READY).",
-        "Every _TRUNCATE_KEYS key must be a parameter of that (domain, action) handler, or redaction silently never matches; tests/test_tool_hooks_redact.py enforces this via dispatcher.resolve + inspect.signature."
+        "Every _TRUNCATE_KEYS key must be a parameter of that (domain, action) handler, or redaction silently never matches; tests/test_tool_hooks_redact.py enforces this via dispatcher.resolve + inspect.signature.",
+        "tool_hooks must not import src/config.py: the DB path lives in _DB_PATH so `mac` can log a call without the ~110 ms pydantic-settings import.",
+        "Schema changes are add-only (ALTER TABLE ADD COLUMN), since the gates read this table; rows written before 2026-11-06 have NULL result_id/session_id."
       ],
-      "last_validated": "2026-10-26T11:01:51.575661+00:00",
+      "last_validated": "2026-11-06T05:51:20.679114+00:00",
       "module": "src/tool_hooks.py",
       "name": "mcp-tool-call-gates",
       "related": []
@@ -101,9 +109,30 @@
       "module": "src/tools/time_tools.py",
       "name": "time-tools-timers",
       "related": []
+    },
+    "vault-tools-handlers": {
+      "confidence": 0.8,
+      "contracts": [
+        "handle_recent(days=1, kind='both', since='') returns the log's rows; kind must be created, edited, both, read or all, else Refused",
+        "handle_recent does not scan: created/edited rows reflect the last `mac vault_log scan`, reads reflect log_read calls"
+      ],
+      "created_at": "2026-11-03T06:00:04.661025+00:00",
+      "description": "Handlers behind `mac vault`: note read/write/search plus handle_recent, which reports vault files created, edited or read by shelling out to stock-tracker-mcp's vault_file_log.py.",
+      "evidence": [
+        "src/tools/vault.py:handle_recent",
+        "src/dispatcher.py:DOMAIN_MAP"
+      ],
+      "invariants": [
+        "Paths resolve inside VAULT_PATH or raise Refused",
+        "vault_file_log.py stays the only implementation of the file log; the script path is overridable via MAC_VAULT_LOG_SCRIPT"
+      ],
+      "last_validated": "2026-11-03T06:00:04.661384+00:00",
+      "module": "src/tools/vault.py",
+      "name": "vault-tools-handlers",
+      "related": []
     }
   },
   "meta": {
-    "updated_at": "2026-10-27T05:51:42.932297+00:00"
+    "updated_at": "2026-11-06T05:51:20.679188+00:00"
   }
 }
