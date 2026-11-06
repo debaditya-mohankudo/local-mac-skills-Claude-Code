@@ -250,6 +250,7 @@ def build_index(vault: Path, db: Path) -> tuple[int, int]:
 
         CREATE VIRTUAL TABLE sections_fts USING fts5(
             section,
+            title,
             tags,
             keywords,
             folder,
@@ -385,8 +386,8 @@ def build_index(vault: Path, db: Path) -> tuple[int, int]:
 
     # Populate FTS indexes
     cur.executescript("""
-        INSERT INTO sections_fts(rowid, section, tags, keywords, folder)
-            SELECT id, section, COALESCE(tags,''), COALESCE(keywords,''), folder FROM sections;
+        INSERT INTO sections_fts(rowid, section, title, tags, keywords, folder)
+            SELECT id, section, COALESCE(title,''), COALESCE(tags,''), COALESCE(keywords,''), folder FROM sections;
 
         INSERT INTO folders_fts(rowid, folder, folder_tags)
             SELECT rowid, folder, COALESCE(folder_tags,'') FROM folders;
@@ -455,8 +456,8 @@ def update_index(vault: Path, db: Path) -> tuple[int, int]:
             )
             rowid = cur.lastrowid
             cur.execute(
-                "INSERT INTO sections_fts(rowid, section, tags, keywords, folder) VALUES (?, ?, ?, ?, ?)",
-                (rowid, heading, tags_str or "", merged or "", folder),
+                "INSERT INTO sections_fts(rowid, section, title, tags, keywords, folder) VALUES (?, ?, ?, ?, ?, ?)",
+                (rowid, heading, fm["title"] or "", tags_str or "", merged or "", folder),
             )
             sections_done += 1
 

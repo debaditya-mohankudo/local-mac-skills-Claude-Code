@@ -193,11 +193,16 @@ def _embed_query(query: str) -> np.ndarray:
     return _embed_texts([_QUERY_PREFIX + query])
 
 
+def _embed_text(s: dict) -> str:
+    head = f"{s['title']} — {s['section']}" if s["title"] and s["section"] else (s["title"] or s["section"])
+    return f"{head}\n\n{s['keywords'] or ''}".strip()
+
+
 def _embed_sections(sections: list[dict], show_progress: bool = False) -> np.ndarray:
     # One text per section for both the full build and index_file, so a section
     # embeds the same whichever path indexed it.
     return _embed_texts(
-        [f"{s['title'] or s['section']}\n\n{s['keywords'] or ''}".strip() for s in sections],
+        [_embed_text(s) for s in sections],
         show_progress=show_progress,
     )
 
@@ -301,7 +306,7 @@ def handle_fts_vault(query: str, limit: int = 10, folder: str = "") -> str:
     if folder:
         rows = con.execute(
             """
-            SELECT s.file, s.section, snippet(sections_fts, 1, '[', ']', '...', 20) AS snippet
+            SELECT s.file, s.section, snippet(sections_fts, 0, '[', ']', '...', 20) AS snippet
             FROM sections_fts
             JOIN sections s ON sections_fts.rowid = s.id
             WHERE sections_fts MATCH ? AND s.folder LIKE ?
@@ -313,7 +318,7 @@ def handle_fts_vault(query: str, limit: int = 10, folder: str = "") -> str:
     else:
         rows = con.execute(
             """
-            SELECT s.file, s.section, snippet(sections_fts, 1, '[', ']', '...', 20) AS snippet
+            SELECT s.file, s.section, snippet(sections_fts, 0, '[', ']', '...', 20) AS snippet
             FROM sections_fts
             JOIN sections s ON sections_fts.rowid = s.id
             WHERE sections_fts MATCH ?
@@ -351,7 +356,7 @@ def handle_smart_search(query: str, fts_candidate_limit: int = 50, top_k: int = 
     if folder:
         fts_rows = con.execute(
             """
-            SELECT s.id, s.file, s.section, snippet(sections_fts, 1, '[', ']', '...', 20) AS snippet
+            SELECT s.id, s.file, s.section, snippet(sections_fts, 0, '[', ']', '...', 20) AS snippet
             FROM sections_fts
             JOIN sections s ON sections_fts.rowid = s.id
             WHERE sections_fts MATCH ? AND s.folder LIKE ?
@@ -363,7 +368,7 @@ def handle_smart_search(query: str, fts_candidate_limit: int = 50, top_k: int = 
     else:
         fts_rows = con.execute(
             """
-            SELECT s.id, s.file, s.section, snippet(sections_fts, 1, '[', ']', '...', 20) AS snippet
+            SELECT s.id, s.file, s.section, snippet(sections_fts, 0, '[', ']', '...', 20) AS snippet
             FROM sections_fts
             JOIN sections s ON sections_fts.rowid = s.id
             WHERE sections_fts MATCH ?
@@ -505,8 +510,8 @@ def handle_index_file(path: str) -> str:
         new_id = cur.lastrowid
         new_ids.append(new_id)
         con.execute(
-            "INSERT INTO sections_fts (rowid, section, tags, keywords, folder) VALUES (?, ?, ?, ?, ?)",
-            (new_id, s["section"], s["tags"], s["keywords"], s["folder"]),
+            "INSERT INTO sections_fts (rowid, section, title, tags, keywords, folder) VALUES (?, ?, ?, ?, ?, ?)",
+            (new_id, s["section"], s["title"] or "", s["tags"], s["keywords"], s["folder"]),
         )
     con.commit()
     con.close()
