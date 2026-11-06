@@ -4,6 +4,7 @@
 POC branch: ChromaDB replaced with TurboVec (turbovec.IdMapIndex).
 Persistence: .tvim index file + .meta.json sidecar (id → file/section mapping).
 """
+import functools
 import json
 import re
 import sqlite3
@@ -152,19 +153,53 @@ def _parse_file_sections(rel_path: str, text: str) -> list[dict]:
         })
     return sections
 
-EMBED_MODEL_NAME = "nomic-embed-text"
+# In-process sentence-transformers model, so indexing and search need no Ollama
+# server. Changing the model changes the vector size: rebuild with
+# `mac vault_rag index_vault --force` afterwards.
+EMBED_MODEL_NAME = "BAAI/bge-small-en-v1.5"
+# BGE models retrieve better when a short query carries this instruction;
+# the indexed sections are embedded without it.
+_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 
 _META_PATH = cfg.vault_rag_tvim.with_suffix(".meta.json")
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
-def _get_embed_model():
-    # Imported here, not at module top: llama_index costs about 1.2s to import and
-    # only the embedding paths need it. fts_vault and the other sqlite-only
+@functools.cache
+def _model():
+    # Imported here, not at module top: sentence-transformers pulls in torch,
+    # which takes seconds to import. fts_vault and the other sqlite-only
     # handlers stay fast when each `mac vault_rag` call is its own process.
-    from llama_index.embeddings.ollama import OllamaEmbedding
-    return OllamaEmbedding(model_name=EMBED_MODEL_NAME)
+    from sentence_transformers import SentenceTransformer
+    try:
+        # Cached copy only: skips the huggingface.co checks on every load and
+        # works offline. The first run on a machine falls through to download.
+        return SentenceTransformer(EMBED_MODEL_NAME, device="cpu", local_files_only=True)
+    except OSError:
+        return SentenceTransformer(EMBED_MODEL_NAME, device="cpu")
+
+
+def _embed_texts(texts: list[str], show_progress: bool = False) -> np.ndarray:
+    """(n, d) float32, L2-normalised."""
+    return _model().encode(
+        texts, batch_size=64, normalize_embeddings=True,
+        show_progress_bar=show_progress, convert_to_numpy=True,
+    ).astype(np.float32, copy=False)
+
+
+def _embed_query(query: str) -> np.ndarray:
+    """(1, d) float32 query vector, ready for index.search."""
+    return _embed_texts([_QUERY_PREFIX + query])
+
+
+def _embed_sections(sections: list[dict], show_progress: bool = False) -> np.ndarray:
+    # One text per section for both the full build and index_file, so a section
+    # embeds the same whichever path indexed it.
+    return _embed_texts(
+        [f"{s['title'] or s['section']}\n\n{s['keywords'] or ''}".strip() for s in sections],
+        show_progress=show_progress,
+    )
 
 
 def _sqlite_sections() -> list[dict]:
@@ -178,19 +213,32 @@ def _sqlite_sections() -> list[dict]:
     return [dict(r) for r in rows]
 
 
+# Sidecar key naming the model that built the index. Real keys are numeric
+# section ids, so this cannot collide.
+_MODEL_KEY = "__model__"
+
+
 def _load_index() -> tuple[turbovec.IdMapIndex, dict] | tuple[None, None]:
+    """The saved index, or (None, None) when it is missing or was built by another model.
+
+    Vectors from two models are not comparable, so an index from a different
+    model reads as "not built": queries say to run index_vault, and index_vault
+    rebuilds it without needing --force.
+    """
     index, meta = _rag_load(cfg.vault_rag_tvim, _META_PATH)
-    return (index, meta) if index is not None else (None, None)
+    if index is None or meta.pop(_MODEL_KEY, None) != EMBED_MODEL_NAME:
+        return None, None
+    return index, meta
 
 
 def _save_index(index: turbovec.IdMapIndex, meta: dict) -> None:
-    _rag_save(index, meta, cfg.vault_rag_tvim, _META_PATH)
+    _rag_save(index, {**meta, _MODEL_KEY: EMBED_MODEL_NAME}, cfg.vault_rag_tvim, _META_PATH)
 
 
 # ── MCP tools ─────────────────────────────────────────────────────────────────
 
 def handle_index_vault(force: bool = False) -> str:
-    """Build semantic index from vault_index.sqlite sections using local Ollama embeddings.
+    """Build semantic index from vault_index.sqlite sections using a local sentence-transformers model (no Ollama).
 
     Reads pre-chunked sections from the existing SQLite — no re-parsing needed.
     Stores index in iCloud as .tvim file. Pass force=True to rebuild from scratch.
@@ -207,14 +255,7 @@ def handle_index_vault(force: bool = False) -> str:
     if not sections:
         return "No sections found in vault_index.sqlite."
 
-    embed_model = _get_embed_model()
-    texts = [
-        f"{s['title'] or s['section']}\n\n{s['keywords'] or ''}".strip()
-        for s in sections
-    ]
-
-    embeddings = embed_model.get_text_embedding_batch(texts, show_progress=True)
-    vectors = np.array(embeddings, dtype=np.float32)
+    vectors = _embed_sections(sections, show_progress=True)
 
     ids = np.array([s["id"] for s in sections], dtype=np.uint64)
     meta = {
@@ -237,8 +278,7 @@ def handle_query_vault(query: str, top_k: int = 8) -> str:
     if index is None:
         return "Vault semantic index is empty. Run vault_rag__index_vault first."
 
-    embed_model = _get_embed_model()
-    q_vec = np.array([embed_model.get_text_embedding(query)], dtype=np.float32)
+    q_vec = _embed_query(query)
     hits = _rag_query(index, meta, q_vec, k=top_k)
 
     results = [
@@ -343,8 +383,7 @@ def handle_smart_search(query: str, fts_candidate_limit: int = 50, top_k: int = 
         lines = [f"**{file}** — {section}\n{snip}" for _, file, section, snip in fts_rows[:top_k]]
         return "\n\n".join(lines) if lines else []
 
-    embed_model = _get_embed_model()
-    q_vec = np.array([embed_model.get_text_embedding(query)], dtype=np.float32)
+    q_vec = _embed_query(query)
 
     # --- Hybrid: semantic rerank over FTS candidates ---
     if fts_snippets:
@@ -482,13 +521,7 @@ def handle_index_file(path: str) -> str:
         index.remove(np.uint64(old_id))
         meta.pop(str(old_id), None)
 
-    embed_model = _get_embed_model()
-    texts = [
-        f"{s['title'] or s['section']}\n\n{s['keywords'] or ''}".strip()
-        for s in sections
-    ]
-    embeddings = embed_model.get_text_embedding_batch(texts, show_progress=False)
-    vectors = np.array(embeddings, dtype=np.float32)
+    vectors = _embed_sections(sections, show_progress=False)
     ids = np.array(new_ids, dtype=np.uint64)
 
     index.add_with_ids(vectors, ids)

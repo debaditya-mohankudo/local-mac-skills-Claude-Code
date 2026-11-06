@@ -20,6 +20,7 @@ dependencies = [
     "fastapi>=0.110.0",
     "uvicorn[standard]>=0.29.0",
     "turbovec>=0.7.0",
+    "sentence-transformers>=3.0",
     "msgpack>=1.1.2",
     "pyobjc-framework-eventkit>=12.2.2",
 ]
