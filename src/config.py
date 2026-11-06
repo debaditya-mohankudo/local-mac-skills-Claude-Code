@@ -70,10 +70,8 @@ class Settings(BaseSettings):
     def vault_rag_tvim(self) -> Path:
         return Path.home() / "Library/Mobile Documents/com~apple~CloudDocs/Databases/vault_rag.tvim"
 
-    @computed_field
-    @property
-    def tool_hints_db(self) -> Path:
-        return Path.home() / "Library/Mobile Documents/com~apple~CloudDocs/Databases/tool_hints.sqlite"
+    # tool_hints.sqlite's path lives in tool_hooks._DB_PATH, its only reader, so
+    # `mac` can log a call without importing this module (task:80010ea1).
 
     # --- OpenConnector (Gmail/Calendar/Drive gateway) ---
     openconnector_base_url: str = Field(

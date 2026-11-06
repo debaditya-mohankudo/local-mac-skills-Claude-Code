@@ -14,13 +14,22 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
+import re
 import sqlite3
 import time
+from pathlib import Path
 from typing import Callable
 
-from config import config as cfg
+# A fixed path, not a setting, so it lives here rather than in config: config
+# (pydantic-settings) costs ~110 ms to import, and `mac` imports this module to
+# log every call it makes outside the dispatcher (task:80010ea1). Tests set
+# _DB_PATH directly.
+_DB_PATH = Path.home() / "Library/Mobile Documents/com~apple~CloudDocs/Databases/tool_hints.sqlite"
 
-_DB_PATH = cfg.tool_hints_db
+
+def db_path():
+    return _DB_PATH
 
 # Gate prereqs stay valid for this many seconds. Calls are persisted to
 # mcp_tool_calls and queryable indefinitely, but "recently looked up" still
@@ -68,11 +77,12 @@ _SCHEMA_READY: set[str] = set()
 
 
 def _connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(_DB_PATH, timeout=10)
+    path = db_path()
+    conn = sqlite3.connect(path, timeout=10)
     conn.execute("PRAGMA busy_timeout = 10000")
-    if str(_DB_PATH) not in _SCHEMA_READY:
+    if str(path) not in _SCHEMA_READY:
         _ensure_schema(conn)
-        _SCHEMA_READY.add(str(_DB_PATH))
+        _SCHEMA_READY.add(str(path))
     return conn
 
 
@@ -93,22 +103,47 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         )
     """)
     columns = {row[1] for row in conn.execute("PRAGMA table_info(mcp_tool_calls)")}
-    if "found" not in columns:
-        conn.execute("ALTER TABLE mcp_tool_calls ADD COLUMN found INTEGER")
+    # Added columns are nullable and add-only: the gates read this table, and
+    # rows written before a column existed simply carry NULL (task:80010ea1).
+    for column in ("found INTEGER", "result_id TEXT", "session_id TEXT"):
+        if column.split()[0] not in columns:
+            conn.execute(f"ALTER TABLE mcp_tool_calls ADD COLUMN {column}")
+
+
+# Ids that identify the object a call acted on, so a create can be joined to
+# its later update/complete/delete. An `id` argument names the object directly
+# (reminders update/complete/delete); otherwise the first id in the result
+# (reminders create returns the new reminder's id in its message).
+_RESULT_ID = re.compile(r"x-apple-reminder://[A-Za-z0-9-]+")
+
+
+def _result_id(kwargs: dict, result: object) -> str | None:
+    given = kwargs.get("id")
+    if isinstance(given, str) and given:
+        return given
+    if isinstance(result, dict) and isinstance(result.get("id"), str):
+        return result["id"]
+    if isinstance(result, str):
+        match = _RESULT_ID.search(result)
+        if match:
+            return match.group(0)
+    return None
 
 
 def _log_call(domain: str, action: str, kwargs: dict, *, ok: bool, error: str | None,
               duration_ms: int, blocked: bool = False, reason: str | None = None,
-              found: bool | None = None) -> None:
+              found: bool | None = None, result: object = None) -> None:
     try:
         conn = _connect()
         conn.execute(
             "INSERT INTO mcp_tool_calls "
-            "(domain, action, args_json, ok, error, blocked, reason, duration_ms, found) "
-            "VALUES (?,?,?,?,?,?,?,?,?)",
-            (domain, action, json.dumps(_redact(domain, action, kwargs)),
+            "(domain, action, args_json, ok, error, blocked, reason, duration_ms, found,"
+            " result_id, session_id) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (domain, action, json.dumps(_redact(domain, action, kwargs), default=str),
              int(ok), error, int(blocked), reason, duration_ms,
-             None if found is None else int(found)),
+             None if found is None else int(found),
+             _result_id(kwargs, result), os.environ.get("CLAUDE_CODE_SESSION_ID") or None),
         )
         conn.commit()
         conn.close()
@@ -236,4 +271,12 @@ def tool_called(domain: str, action: str, kwargs: dict):
         duration_ms = int((time.monotonic() - start) * 1000)
         found = _found(domain, action, kwargs, holder.get("result")) if error is None else None
         _log_call(domain, action, kwargs, ok=error is None, error=error, duration_ms=duration_ms,
-                  blocked=blocked, reason=error if blocked else None, found=found)
+                  blocked=blocked, reason=error if blocked else None, found=found,
+                  result=holder.get("result"))
+
+
+def log_call(domain: str, action: str, kwargs: dict, *, ok: bool, error: str | None,
+             duration_ms: int, result: object = None) -> None:
+    """Log a call that did not go through tool_called -- a `mac` verb cli-graph
+    implements itself (task:80010ea1). No gates run; never raises."""
+    _log_call(domain, action, kwargs, ok=ok, error=error, duration_ms=duration_ms, result=result)

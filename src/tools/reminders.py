@@ -190,8 +190,10 @@ def handle_create(title: str, list: str = None, due_date: IsoDateTime | None = N
         end tell
         '''
     result = run_osascript(script)
-    list_name = result.partition("|||")[0]
-    msg = f"Created reminder '{title}' in '{list_name}'"
+    list_name, _, reminder_id = result.partition("|||")
+    # The id lets a later update/complete/delete be joined to this create in
+    # mcp_tool_calls.result_id (task:80010ea1).
+    msg = f"Created reminder '{title}' in '{list_name}' (id {reminder_id.strip()})"
     if recurrence:
         msg += f" (recurrence '{recurrence}' NOT applied — unsupported via AppleScript)"
     return msg
