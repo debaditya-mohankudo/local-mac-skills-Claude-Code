@@ -8,7 +8,15 @@ ground for list/create/update/complete/delete (plus `lists`), referencing remind
 AppleScript `id` property, which is stable like EventKit's
 calendarItemIdentifier).
 
-Performance note: naive per-item AppleScript property access (`id of r`,
+`list` and `lists` read through EventKit (PyObjC), in a short-lived child
+process as calendar.py does: the AppleScript versions cost ~4s per bulk
+property fetch (~23s for `list`, ~7.5s for `lists`) because Reminders.app
+answers each Apple Event slowly; EventKit does the same read in ~1s. Reminder
+ids are emitted in the AppleScript form (`x-apple-reminder://<UUID>`), so
+update/complete/delete, which still look reminders up through AppleScript,
+accept them unchanged. create/update/complete/delete stay on AppleScript.
+
+Performance note (AppleScript paths): naive per-item AppleScript property access (`id of r`,
 `due date of r`, ... inside a `repeat with r in reminders of lst`) is
 pathologically slow — one Apple Event round-trip per property per item,
 measured at ~24s for 14 items with just id+name. Fetching whole properties
@@ -27,9 +35,23 @@ a note in the return value, rather than silently dropped without saying so.
 """
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
+import threading
+import traceback
+from pathlib import Path
+
 from local_process import run_osascript
 
-from .arg_types import IsoDateTime
+if __name__ != "__main__":
+    # Handler signatures only; the EventKit worker (this module run as __main__)
+    # skips pydantic's import cost.
+    from .arg_types import IsoDateTime
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_WORKER_TIMEOUT_S = 60
+_ID_PREFIX = "x-apple-reminder://"
 
 _FIELD_SEP = "ASCII character 31"  # unit separator
 _REC_SEP = "ASCII character 30"    # record separator
@@ -66,107 +88,140 @@ def _due_date_script(due_date: str, var: str) -> str:
         '''
 
 
+def _require_store():
+    import EventKit
+    if EventKit.EKEventStore.authorizationStatusForEntityType_(EventKit.EKEntityTypeReminder) != 3:
+        raise RuntimeError(
+            "EventKit full Reminders access not granted to the process running this server "
+            "(System Settings > Privacy & Security > Reminders)")
+    return EventKit.EKEventStore.alloc().init()
+
+
+def _fetch(store, cals) -> list:
+    """All reminders (open and completed) in `cals`. The EventKit fetch is async."""
+    done = threading.Event()
+    out: list = []
+
+    def cb(rs):
+        out.extend(rs or [])
+        done.set()
+
+    store.fetchRemindersMatchingPredicate_completion_(
+        store.predicateForRemindersInCalendars_(cals), cb)
+    if not done.wait(_WORKER_TIMEOUT_S - 5):
+        raise RuntimeError("EventKit reminders fetch did not complete")
+    return out
+
+
+def _due_dt(comps):
+    """EventKit due components -> naive local datetime, or None. A component
+    EventKit leaves unset reads as a huge sentinel (NSDateComponentUndefined);
+    a date-only reminder has an undefined time, taken as 00:00."""
+    from datetime import datetime
+    if comps is None or not 0 < comps.year() < 4000:
+        return None
+
+    def part(v):
+        return v if 0 <= v < 100 else 0
+    return datetime(comps.year(), comps.month(), comps.day(),
+                    part(comps.hour()), part(comps.minute()), part(comps.second()))
+
+
+def _due_str(comps) -> str | None:
+    """Due date in the string form AppleScript's `due date as string` gave
+    ("Thursday, 5 November 2026 at 18:30:00"), so callers see no change."""
+    dt = _due_dt(comps)
+    return f"{dt:%A}, {dt.day} {dt:%B %Y} at {dt:%H:%M:%S}" if dt else None
+
+
+def _do_lists() -> dict:
+    import EventKit
+    store = _require_store()
+    cals = list(store.calendarsForEntityType_(EventKit.EKEntityTypeReminder))
+    open_by_cal: dict[str, int] = {c.calendarIdentifier(): 0 for c in cals}
+    for r in _fetch(store, cals):
+        if not r.isCompleted():
+            open_by_cal[r.calendar().calendarIdentifier()] += 1
+    return {"lists": [{"name": c.title(), "open": open_by_cal[c.calendarIdentifier()]} for c in cals]}
+
+
+def _do_list(list: str = None, include_completed: bool = False) -> dict:
+    import EventKit
+    from datetime import datetime
+    store = _require_store()
+    cals = [c for c in store.calendarsForEntityType_(EventKit.EKEntityTypeReminder)
+            if not list or c.title() == list]
+    if list and not cals:
+        raise ValueError(f"Reminder list not found: {list}")
+    rows = []
+    for r in _fetch(store, cals):
+        done = bool(r.isCompleted())
+        if done and not include_completed:
+            continue
+        due = r.dueDateComponents()
+        rows.append(((done, r.calendar().title(), _due_dt(due) or datetime.max), {
+            "id": _ID_PREFIX + r.calendarItemIdentifier(),
+            "title": r.title() or "",
+            "list": r.calendar().title(),
+            "completed": done,
+            "dueDate": _due_str(due),
+            "notes": r.notes() or None,
+            "priority": int(r.priority()),
+        }))
+    rows.sort(key=lambda row: row[0])
+    return {"reminders": [entry for _, entry in rows]}
+
+
+def _run_isolated(op: str, **kwargs):
+    """Run `_do_<op>` in a short-lived child (same pattern, same reason as
+    calendar._run_isolated: no EventKit state survives between calls). The
+    child inherits this server's TCC grant."""
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "src.tools.reminders", op],
+            input=json.dumps(kwargs), capture_output=True, text=True,
+            timeout=_WORKER_TIMEOUT_S, cwd=_REPO_ROOT,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"reminders {op} timed out after {_WORKER_TIMEOUT_S}s in EventKit worker")
+    lines = proc.stdout.strip().splitlines()
+    try:
+        reply = json.loads(lines[-1])
+    except (IndexError, json.JSONDecodeError):
+        raise RuntimeError(
+            f"reminders {op} worker produced no result (exit {proc.returncode}): "
+            f"{proc.stderr.strip()[-500:] or 'no stderr'}")
+    if reply["ok"] and proc.returncode == 0:
+        return reply["result"]
+    err_type = {"ValueError": ValueError}.get(reply["error_type"], RuntimeError)
+    raise err_type(reply["error"])
+
+
+def _worker_main(argv: list[str]) -> int:
+    op = argv[0]
+    fn = {"list": _do_list, "lists": _do_lists}.get(op)
+    try:
+        if fn is None:
+            raise ValueError(f"Unknown reminders worker op: {op}")
+        reply = {"ok": True, "result": fn(**json.loads(sys.stdin.read() or "{}"))}
+    except Exception as e:  # relayed to the parent, which re-raises by type
+        reply = {"ok": False, "error_type": type(e).__name__, "error": str(e)}
+        traceback.print_exc()
+        print(json.dumps(reply))
+        return 1
+    print(json.dumps(reply))
+    return 0
+
+
 def handle_lists() -> dict:
     """Reminder list names with open-item counts. Distinguishes an empty list
     from a missing one, which `list` (an empty list) can't."""
-    script = f'''
-        tell application "Reminders"
-            set fSep to {_FIELD_SEP}
-            set rSep to {_REC_SEP}
-            set output to ""
-            repeat with lst in lists
-                set openCount to count of (reminders of lst whose completed is false)
-                set output to output & (name of lst) & fSep & openCount & rSep
-            end repeat
-            return output
-        end tell
-        '''
-    result = run_osascript(script, timeout=60)
-    lists = []
-    for record in result.split(chr(30)):
-        if record:
-            name, _, count = record.partition(chr(31))
-            lists.append({"name": name, "open": int(count) if count.isdigit() else 0})
-    return {"lists": lists}
+    return _run_isolated("lists")
 
 
 def handle_list(list: str = None, include_completed: bool = False) -> dict | str:
     """List reminders. Optionally filter by list name."""
-    list_clause = f'{{list "{_escape(list)}"}}' if list else "lists"
-
-    script = f'''
-        tell application "Reminders"
-            set fSep to {_FIELD_SEP}
-            set rSep to {_REC_SEP}
-            set output to ""
-            repeat with lst in {list_clause}
-                set idList to id of every reminder of lst
-                set nameList to name of every reminder of lst
-                set completedList to completed of every reminder of lst
-                set dueList to due date of every reminder of lst
-                set bodyList to body of every reminder of lst
-                set priorityList to priority of every reminder of lst
-                set lstName to name of lst
-                repeat with i from 1 to count of idList
-                    if not (item i of completedList) then
-                        set dueStr to ""
-                        try
-                            set dueStr to ((item i of dueList) as string)
-                        end try
-                        set bodyStr to ""
-                        try
-                            set bodyStr to ((item i of bodyList) as string)
-                        end try
-                        set output to output & (item i of idList) & fSep & (item i of nameList) & fSep & lstName & fSep & "false" & fSep & dueStr & fSep & bodyStr & fSep & (item i of priorityList) & rSep
-                    end if
-                end repeat
-            end repeat
-            if {str(include_completed).lower()} then
-                repeat with lst in {list_clause}
-                    set idList to id of every reminder of lst
-                    set nameList to name of every reminder of lst
-                    set completedList to completed of every reminder of lst
-                    set dueList to due date of every reminder of lst
-                    set bodyList to body of every reminder of lst
-                    set priorityList to priority of every reminder of lst
-                    set lstName to name of lst
-                    repeat with i from 1 to count of idList
-                        if (item i of completedList) then
-                            set dueStr to ""
-                            try
-                                set dueStr to ((item i of dueList) as string)
-                            end try
-                            set bodyStr to ""
-                            try
-                                set bodyStr to ((item i of bodyList) as string)
-                            end try
-                            set output to output & (item i of idList) & fSep & (item i of nameList) & fSep & lstName & fSep & "true" & fSep & dueStr & fSep & bodyStr & fSep & (item i of priorityList) & rSep
-                        end if
-                    end repeat
-                end repeat
-            end if
-            return output
-        end tell
-        '''
-    result = run_osascript(script, timeout=60)
-    entries = []
-    for record in result.split(chr(30)):
-        if not record:
-            continue
-        parts = record.split(chr(31))
-        if len(parts) < 7:
-            continue
-        entries.append({
-            "id": parts[0],
-            "title": parts[1],
-            "list": parts[2],
-            "completed": parts[3] == "true",
-            "dueDate": _missing(parts[4]),
-            "notes": _missing(parts[5]),
-            "priority": int(parts[6]) if parts[6].isdigit() else 0,
-        })
-    entries.sort(key=lambda e: e["completed"])
-    return {"reminders": entries}
+    return _run_isolated("list", list=list, include_completed=include_completed)
 
 
 def handle_create(title: str, list: str = None, due_date: IsoDateTime | None = None, notes: str = None, recurrence: str = None) -> str:
@@ -257,3 +312,7 @@ def handle_delete(id: str) -> str:
         raise ValueError("Missing required argument: id")
     title = run_osascript(_act_on_reminder_script(id, "delete r"))
     return f"Deleted reminder '{title}'"
+
+
+if __name__ == "__main__":
+    sys.exit(_worker_main(sys.argv[1:]))
