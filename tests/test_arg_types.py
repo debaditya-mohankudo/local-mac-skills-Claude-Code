@@ -2,7 +2,7 @@
 import functools
 
 import pytest
-from mcp.server.fastmcp.utilities.func_metadata import func_metadata
+from mcp.server.mcpserver.utilities.func_metadata import func_metadata
 from pydantic import ValidationError
 
 from dispatcher import _wrap, resolve

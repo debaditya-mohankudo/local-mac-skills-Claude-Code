@@ -13,7 +13,7 @@ package LocalMacSystem {
         doc
         /*
          * Process entry point. Loads .env, puts src/ on sys.path, builds a
-         * FastMCP instance named "local-mac", and hands it to Dispatcher to
+         * MCPServer instance named "local-mac", and hands it to Dispatcher to
          * populate with tools before serving. Owns no domain logic itself.
          * Source: mcp_server.py.
          */
@@ -32,7 +32,7 @@ package LocalMacSystem {
          * (cli-graph) uses resolve and invoke too, so a CLI call takes the
          * same path without the MCP server. On the MCP path only, _wrap
          * renders an empty-list result as the text "No results.", because
-         * FastMCP sends [] as a result with no content.
+         * MCPServer sends [] as a result with no content.
          * Source: src/dispatcher.py:resolve, invoke, _wrap, _for_mcp.
          */
     }

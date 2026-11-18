@@ -7,12 +7,12 @@ from typing import TYPE_CHECKING
 from tool_hooks import tool_called
 
 if TYPE_CHECKING:
-    # Type-only: importing FastMCP costs ~0.4s, and the `mac` CLI imports this
+    # Type-only: importing MCPServer costs ~0.4s, and the `mac` CLI imports this
     # module for resolve/invoke on every call.
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server import MCPServer
 
 # Handlers return [] when nothing matched, which the `mac` CLI passes through
-# as-is. FastMCP turns [] into a result with no content at all, so the MCP path
+# as-is. MCPServer turns [] into a result with no content at all, so the MCP path
 # says it in words instead.
 EMPTY_TEXT = "No results."
 
@@ -106,7 +106,7 @@ DOMAIN_MAP = {
 }
 
 
-def build_dispatcher(mcp: FastMCP) -> None:
+def build_dispatcher(mcp: MCPServer) -> None:
     for domain, (module_path, actions) in DOMAIN_MAP.items():
         module = importlib.import_module(module_path)
         for action in actions:

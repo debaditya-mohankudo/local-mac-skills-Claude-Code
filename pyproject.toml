@@ -4,8 +4,8 @@ version = "0.1.0"
 description = "Local macOS skills MCP server (Swift CLI bridge + vault)"
 requires-python = ">=3.10"
 dependencies = [
-    # src/dispatcher.py uses mcp.server.fastmcp.FastMCP, which mcp 2.x removed.
-    "mcp>=1.0.0,<2",
+    # src/dispatcher.py and mcp_server.py use mcp.server.MCPServer (mcp 2.x).
+    "mcp>=2.3.0",
     "python-dotenv>=1.0.0",
     "pyswisseph>=2.10.0",
     "pydantic-settings>=2.13.1",
