@@ -105,7 +105,7 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     columns = {row[1] for row in conn.execute("PRAGMA table_info(mcp_tool_calls)")}
     # Added columns are nullable and add-only: the gates read this table, and
     # rows written before a column existed simply carry NULL (task:80010ea1).
-    for column in ("found INTEGER", "result_id TEXT", "session_id TEXT"):
+    for column in ("found INTEGER", "result_id TEXT", "session_id TEXT", "contact_ids TEXT"):
         if column.split()[0] not in columns:
             conn.execute(f"ALTER TABLE mcp_tool_calls ADD COLUMN {column}")
 
@@ -130,6 +130,28 @@ def _result_id(kwargs: dict, result: object) -> str | None:
     return None
 
 
+_PHONE_OR_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\+?\d[\d\s().-]{6,}\d")
+
+
+def _normalize_address(value: str) -> str | None:
+    """A comparable key for a phone number (last 10 digits) or an email (lowercased)."""
+    value = value.strip()
+    if "@" in value:
+        return value.lower()
+    digits = re.sub(r"\D", "", value)
+    return digits[-10:] if len(digits) >= 7 else None
+
+
+def _contact_ids(domain: str, action: str, result: object) -> str | None:
+    """Space-separated normalized phones/emails in a contacts__search result, so a
+    later imessage__send can check it is texting someone that search found."""
+    if (domain, action) != ("contacts", "search") or not result:
+        return None
+    keys = {_normalize_address(m) for m in _PHONE_OR_EMAIL.findall(str(result))}
+    keys.discard(None)
+    return " ".join(sorted(keys)) or None
+
+
 def _log_call(domain: str, action: str, kwargs: dict, *, ok: bool, error: str | None,
               duration_ms: int, blocked: bool = False, reason: str | None = None,
               found: bool | None = None, result: object = None) -> None:
@@ -138,12 +160,13 @@ def _log_call(domain: str, action: str, kwargs: dict, *, ok: bool, error: str | 
         conn.execute(
             "INSERT INTO mcp_tool_calls "
             "(domain, action, args_json, ok, error, blocked, reason, duration_ms, found,"
-            " result_id, session_id) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            " result_id, session_id, contact_ids) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (domain, action, json.dumps(_redact(domain, action, kwargs), default=str),
              int(ok), error, int(blocked), reason, duration_ms,
              None if found is None else int(found),
-             _result_id(kwargs, result), os.environ.get("CLAUDE_CODE_SESSION_ID") or None),
+             _result_id(kwargs, result), os.environ.get("CLAUDE_CODE_SESSION_ID") or None,
+             _contact_ids(domain, action, result) if ok else None),
         )
         conn.commit()
         conn.close()
@@ -207,8 +230,33 @@ def _last_found(call_name: str, window_s: float = _GATE_WINDOW_S) -> bool | None
     return found if happened else None
 
 
+def _previous_call_found_recipient(recipient: object) -> bool:
+    """True when the immediately preceding logged call (any domain) was a successful
+    contacts__search that found this recipient's phone or email. No time window:
+    nothing ran in between, so a scheduled send that sleeps after its search
+    still passes. Fails closed on any read problem."""
+    key = _normalize_address(recipient) if isinstance(recipient, str) else None
+    if not key:
+        return False
+    try:
+        with contextlib.closing(_connect()) as conn:
+            row = conn.execute(
+                "SELECT domain, action, ok, blocked, found, contact_ids "
+                "FROM mcp_tool_calls ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+    except Exception:
+        return False
+    if row is None:
+        return False
+    domain, action, ok, blocked, found, contact_ids = row
+    return (domain, action) == ("contacts", "search") and bool(ok) and not blocked \
+        and bool(found) and key in (contact_ids or "").split()
+
+
 def _imessage_guard(domain: str, action: str, kwargs: dict) -> None:
     if domain != "imessage" or action != "send":
+        return
+    if _previous_call_found_recipient(kwargs.get("recipient")):
         return
     found = _last_found("contacts__search")
     if found is None:

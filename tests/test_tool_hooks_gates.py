@@ -97,3 +97,54 @@ def test_found_column_added_to_existing_table(db):
     _call("contacts", "search", [{"name": "A"}], name="A")
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT found FROM mcp_tool_calls").fetchall() == [(1,)]
+
+
+def _age_all(db, seconds):
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE mcp_tool_calls SET ts = datetime('now', ?)", (f"-{seconds} seconds",))
+
+
+def test_previous_search_of_same_recipient_passes_after_window(db):
+    _call("contacts", "search", ["A | iPhone: +919945694034"], name="A")
+    _age_all(db, int(tool_hooks._GATE_WINDOW_S) + 600)
+    _call("imessage", "send", "sent", recipient="+91 99456-94034")
+
+
+def test_previous_search_matches_email_case_insensitively(db):
+    _call("contacts", "search", ["A | home: A@Example.com"], name="A", include_email=True)
+    _age_all(db, 3600)
+    _call("imessage", "send", "sent", recipient="a@example.com")
+
+
+def test_previous_search_of_other_contact_does_not_pass_after_window(db):
+    _call("contacts", "search", ["B | iPhone: +911111111111"], name="B")
+    _age_all(db, int(tool_hooks._GATE_WINDOW_S) + 600)
+    with pytest.raises(PermissionError, match="requires contacts__search"):
+        _call("imessage", "send", "sent", recipient="+919945694034")
+
+
+def test_intervening_call_breaks_the_no_window_rule(db):
+    _call("contacts", "search", ["A | iPhone: +919945694034"], name="A")
+    _call("mail", "read", {"emails": []})
+    _age_all(db, int(tool_hooks._GATE_WINDOW_S) + 600)
+    with pytest.raises(PermissionError, match="requires contacts__search"):
+        _call("imessage", "send", "sent", recipient="+919945694034")
+
+
+def test_empty_previous_search_does_not_pass(db):
+    _call("contacts", "search", [], name="nobody")
+    _age_all(db, 3600)
+    with pytest.raises(PermissionError):
+        _call("imessage", "send", "sent", recipient="+919945694034")
+
+
+def test_contact_ids_column_added_to_existing_table(db):
+    with sqlite3.connect(db) as conn:
+        conn.execute("DROP TABLE IF EXISTS mcp_tool_calls")
+        conn.execute("CREATE TABLE mcp_tool_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, domain TEXT,"
+                     " action TEXT, args_json TEXT, ok INTEGER DEFAULT 1, error TEXT,"
+                     " blocked INTEGER DEFAULT 0, reason TEXT, duration_ms INTEGER,"
+                     " ts TIMESTAMP DEFAULT (datetime('now')))")
+    tool_hooks._SCHEMA_READY.discard(str(db))
+    _call("contacts", "search", ["A | iPhone: +919945694034"], name="A")
+    _call("imessage", "send", "sent", recipient="+919945694034")
