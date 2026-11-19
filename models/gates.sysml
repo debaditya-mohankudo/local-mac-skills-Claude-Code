@@ -45,11 +45,21 @@ package ToolCallGatesPackage {
     part def IMessageRecipientGuard {
         doc
         /*
-         * Blocks imessage__send unless contacts__search ran within the
-         * last gateWindowSeconds AND that search's own recorded "found"
-         * flag (from SessionCallLog) is True — a stale or empty-result
-         * search (contacts__search returned []) still blocks the send.
-         * Source: src/tool_hooks.py:_imessage_guard, _last_found.
+         * Blocks imessage__send unless one of two things holds.
+         * (1) The immediately preceding logged call, of any domain, was a
+         * successful, unblocked contacts__search with found=True whose
+         * recorded contact_ids contain this recipient's normalized phone
+         * (last 10 digits) or lowercased email. No time window applies,
+         * since nothing ran in between, so a scheduled send that sleeps
+         * after its search still passes. An intervening call, a search
+         * for a different contact or an empty search falls through to (2).
+         * (2) contacts__search ran within the last gateWindowSeconds AND
+         * that search's own recorded "found" flag is True — a stale or
+         * empty-result search (contacts__search returned []) still blocks
+         * the send. Rule (2) does not check the recipient.
+         * Rule (1) fails closed on any read problem.
+         * Source: src/tool_hooks.py:_imessage_guard,
+         * _previous_call_found_recipient, _last_found, _contact_ids.
          */
     }
 
@@ -70,7 +80,12 @@ package ToolCallGatesPackage {
          * via _recent_call (through _called_recently / _last_found): the
          * most recent row for the prerequisite with ok=1 and blocked=0
          * whose ts is within gateWindowSeconds. Its nullable `found`
-         * column holds the result-quality flag from _FOUND_CHECKS. Being
+         * column holds the result-quality flag from _FOUND_CHECKS; its
+         * nullable `contact_ids` column holds the normalized phones and
+         * emails a successful contacts__search returned, read by
+         * _previous_call_found_recipient. `result_id` and `session_id`
+         * are nullable, add-only columns that identify the created object
+         * and the Claude session; no guard reads them. Being
          * persisted, it is shared by every process that logs calls — the
          * MCP server and each `mac` CLI invocation — so a prerequisite met
          * in one process satisfies a gate in another. A failed read counts
@@ -109,7 +124,8 @@ package ToolCallGatesPackage {
         /*
          * Every domain__action call — blocked, failed, or successful — is
          * recorded to tool_hints.sqlite's mcp_tool_calls table with
-         * ok/error/blocked/reason/duration_ms/found. That same table is the
+         * ok/error/blocked/reason/duration_ms/found/result_id/session_id/
+         * contact_ids. That same table is the
          * SessionCallLog the guards read, which consider only successful,
          * unblocked rows.
          * Source: src/tool_hooks.py:_log_call, tool_called (finally block).
@@ -118,8 +134,8 @@ package ToolCallGatesPackage {
     satisfy requirement EveryCallIsLogged by ToolCallGates;
 
     @ModelProvenance {
-        derivedFromCommit = "babd2f8ee9da3d7c751de3702d56b089db8a58ae";
-        derivedAt = "2026-10-26";
+        derivedFromCommit = "df4cf0d4eb9d5130e537de67b8306abcad90395c";
+        derivedAt = "2026-11-19";
         modelledPaths = (
             "src/tool_hooks.py",
             "src/tools/vault.py"

@@ -65,8 +65,8 @@ package LocalMacSystem {
     }
 
     @ModelProvenance {
-        derivedFromCommit = "cc9d7840d9014ba0ad8e0d97a0152f0a69c1738d";
-        derivedAt = "2026-10-27";
+        derivedFromCommit = "6ffa2ff61083413b8c39034edcb298c2ee0494f5";
+        derivedAt = "2026-11-18";
         modelledPaths = (
             "mcp_server.py",
             "src/dispatcher.py"

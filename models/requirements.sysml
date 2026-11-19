@@ -54,8 +54,8 @@ package LocalMacRequirements {
     satisfy requirement NoDomainLogicOutsideToolsPackage by Dispatcher;
 
     @ModelProvenance {
-        derivedFromCommit = "cc9d7840d9014ba0ad8e0d97a0152f0a69c1738d";
-        derivedAt = "2026-10-27";
+        derivedFromCommit = "df4cf0d4eb9d5130e537de67b8306abcad90395c";
+        derivedAt = "2026-11-19";
         modelledPaths = (
             "src/dispatcher.py",
             "src/tool_hooks.py"
