@@ -59,7 +59,7 @@ def _wrap(domain: str, action: str, handler):
 
 
 DOMAIN_MAP = {
-    "mail":      ("tools.mail",       ["read", "get", "list_drafts", "search", "list_mailboxes", "compose", "delete", "move", "add_local_mailbox"]),
+    "mail":      ("tools.mail",       ["read", "get", "list_drafts", "search", "list_mailboxes", "compose", "delete", "move", "add_local_mailbox", "post_local"]),
     "imessage":  ("tools.imessage",   ["send", "read"]),
     "contacts":  ("tools.contacts",   ["search"]),
     "calendar":  ("tools.calendar",   ["list_events", "add_event", "delete_event",

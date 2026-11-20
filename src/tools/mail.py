@@ -424,3 +424,71 @@ end tell
     _run_applescript(script)
     return {"status": "composed", "to": to, "subject": subject}
 
+
+_SETTLE_S = 4
+
+
+def _esc(s: str) -> str:
+    return s.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def handle_post_local(mailbox: str, subject: str, body: str = "") -> dict:
+    """Post a message straight into an On My Mac mailbox, with no send and no SMTP.
+
+    Mail's AppleScript cannot create a message inside a mailbox, so this saves a
+    draft and moves it from the account's Drafts mailbox into `mailbox`. The
+    draft is matched by subject, so use a distinctive one (a channel convention
+    such as '[from:<id>] [to:<topic>] <title>'); every Drafts message with that
+    exact subject is moved. Nothing leaves the machine except the transient
+    Drafts copy that Mail syncs to the account's server before the move.
+
+    mailbox: existing On My Mac mailbox (create it with add_local_mailbox)
+    subject: required, non-empty
+    body:    message text
+    """
+    if not subject.strip():
+        raise ValueError("subject must be non-empty: it is how the draft is found again")
+    subj, dst = _esc(subject), _esc(mailbox)
+    script = f"""
+tell application "Mail"
+    if (count of (every mailbox whose name is "{dst}")) is 0 then return "no_mailbox"
+    set dst to first mailbox whose name is "{dst}"
+    set newMsg to make new outgoing message with properties {{subject:"{subj}", content:"{_esc(body)}", visible:false}}
+    save newMsg
+    set moved to 0
+    set seen to false
+    repeat 12 times
+        repeat with acct in accounts
+            repeat with mb in (every mailbox of acct)
+                if name of mb is "Drafts" then
+                    if (count of (messages of mb whose subject is "{subj}")) > 0 then set seen to true
+                end if
+            end repeat
+        end repeat
+        if seen then exit repeat
+        delay 0.5
+    end repeat
+    if not seen then return "moved:0"
+    -- moving at once leaves a second copy in the server's Drafts: let the append settle first
+    delay {_SETTLE_S}
+    repeat with acct in accounts
+        repeat with mb in (every mailbox of acct)
+            if name of mb is "Drafts" then
+                set ids to (id of every message of mb whose subject is "{subj}")
+                repeat with i in ids
+                    move (first message of mb whose id is i) to dst
+                    set moved to moved + 1
+                end repeat
+            end if
+        end repeat
+    end repeat
+    return "moved:" & moved
+end tell
+"""
+    result = _run_applescript(script)
+    if result == "no_mailbox":
+        raise ValueError(f"no mailbox named {mailbox!r}; create it with add_local_mailbox")
+    moved = int(result.split(":")[1])
+    if moved == 0:
+        raise RuntimeError("draft was saved but not found in any Drafts mailbox within 6s")
+    return {"status": "posted", "mailbox": mailbox, "subject": subject, "moved": moved}
