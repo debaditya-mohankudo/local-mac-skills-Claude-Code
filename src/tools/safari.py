@@ -186,3 +186,82 @@ def handle_read(mode: str) -> str:
         raise ValueError(f"Unknown mode: {mode}. Use: text|html|links|title|selected")
     escaped = _escape_js(js)
     return run_osascript(f'tell application "Safari" to do JavaScript "{escaped}" in current tab of front window')
+
+
+# ---------------------------------------------------------------------------
+# Backend switch (task:b72e2cc7)
+#
+# The handlers above drive AppleScript Safari. By default every handler is now
+# routed to a Playwright Firefox daemon (tools/firefox_daemon.py) instead,
+# because AppleScript Safari shares the user's tabs and failed with -600 on a
+# stale LaunchServices entry, while a headed Firefox passed NSE's Akamai.
+# MAC_BROWSER=safari restores the AppleScript path untouched.
+# ---------------------------------------------------------------------------
+import functools
+import inspect
+import json
+import os
+import socket
+import sys
+
+_SOCK = Path(os.environ.get("MAC_BROWSER_DIR", Path.home() / ".cache" / "mac-browser")) / "sock"
+
+
+def _ask(op: str, args: dict, timeout: float = 130) -> dict:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(timeout)
+        s.connect(str(_SOCK))
+        s.sendall((json.dumps({"op": op, "args": args}) + "\n").encode())
+        return json.loads(s.makefile("r").readline())
+
+
+def _ensure_daemon() -> None:
+    try:
+        _ask("ping", {}, timeout=5)
+        return
+    except OSError:
+        pass
+    log = _SOCK.parent / "daemon.log"
+    _SOCK.parent.mkdir(parents=True, exist_ok=True)
+    src = str(Path(__file__).resolve().parent.parent)
+    subprocess.Popen([sys.executable, "-m", "tools.firefox_daemon"], cwd=src,
+                     stdout=open(log, "ab"), stderr=subprocess.STDOUT, start_new_session=True,
+                     env={**os.environ, "PYTHONPATH": src})
+    deadline = time.time() + 60  # the daemon binds its socket only once Firefox is up
+    while time.time() < deadline:
+        try:
+            _ask("ping", {}, timeout=5)
+            return
+        except OSError:
+            time.sleep(0.5)
+    raise LocalProcessError(f"Firefox daemon did not start; see {log}")
+
+
+def _firefox(op: str, args: dict) -> str:
+    _ensure_daemon()
+    out = _ask(op, args)
+    if "error" in out:
+        raise LocalProcessError(out["error"])
+    return out["ok"]
+
+
+def _routed(name: str, safari_fn):
+    sig = inspect.signature(safari_fn)
+
+    @functools.wraps(safari_fn)
+    def handler(*a, **kw):
+        if os.environ.get("MAC_BROWSER", "firefox") == "safari":
+            return safari_fn(*a, **kw)
+        bound = sig.bind(*a, **kw)
+        bound.apply_defaults()
+        args = {k: v for k, v in bound.arguments.items() if v is not None}
+        url = args.get("url")
+        if url is not None and not _check_allowed(url):
+            raise LocalProcessError(f"BLOCKED: '{url}' is not in the Safari allowlist.")
+        return _firefox(name, args)
+    return handler
+
+
+for _name in ("open", "navigate", "current_url", "current_title", "list_tabs", "close_tab",
+              "close_all_tabs", "reload", "back", "forward", "screenshot", "js", "read"):
+    globals()[f"handle_{_name}"] = _routed(_name, globals()[f"handle_{_name}"])
