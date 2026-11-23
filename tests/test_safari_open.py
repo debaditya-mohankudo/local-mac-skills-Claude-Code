@@ -1,10 +1,11 @@
-"""Tests for safari.handle_open. AppleScript is mocked."""
+"""Tests for safari.handle_open. AppleScript is mocked; the Firefox daemon is mocked or unreachable."""
 from __future__ import annotations
 
 import src.tools.safari as safari
 
 
 def _patch(monkeypatch, out=""):
+    monkeypatch.setenv("MAC_BROWSER", "safari")  # these tests cover the AppleScript backend
     scripts = []
 
     def fake(script):
@@ -49,3 +50,56 @@ def test_blocked_url_never_reaches_osascript(monkeypatch):
     else:
         raise AssertionError("expected LocalProcessError")
     assert scripts == []
+
+
+# -- Firefox daemon routing (the default backend, task:b72e2cc7) -----------------
+
+def _daemon(monkeypatch, reply="ok"):
+    monkeypatch.delenv("MAC_BROWSER", raising=False)
+    monkeypatch.setattr(safari, "_check_allowed", lambda url: True)
+    monkeypatch.setattr(safari, "run_osascript", lambda s: (_ for _ in ()).throw(AssertionError("AppleScript used")))
+    calls = []
+
+    def fake(op, args):
+        calls.append((op, args))
+        return reply
+
+    monkeypatch.setattr(safari, "_firefox", fake)
+    return calls
+
+
+def test_default_backend_routes_to_the_daemon_not_applescript(monkeypatch):
+    calls = _daemon(monkeypatch)
+    assert safari.handle_open("https://example.com/a", new_window=True) == "ok"
+    assert calls == [("open", {"url": "https://example.com/a", "new_window": True})]
+
+
+def test_daemon_args_drop_none_and_keep_defaults(monkeypatch):
+    calls = _daemon(monkeypatch)
+    safari.handle_screenshot()
+    safari.handle_read("text")
+    assert calls == [("screenshot", {}), ("read", {"mode": "text"})]
+
+
+def test_blocked_url_never_reaches_the_daemon(monkeypatch):
+    calls = _daemon(monkeypatch)
+    monkeypatch.setattr(safari, "_check_allowed", lambda url: False)
+    try:
+        safari.handle_navigate("https://blocked.example")
+    except safari.LocalProcessError:
+        pass
+    else:
+        raise AssertionError("expected LocalProcessError")
+    assert calls == []
+
+
+def test_daemon_error_reply_becomes_local_process_error(monkeypatch):
+    monkeypatch.delenv("MAC_BROWSER", raising=False)
+    monkeypatch.setattr(safari, "_ensure_daemon", lambda: None)
+    monkeypatch.setattr(safari, "_ask", lambda op, args, timeout=130: {"error": "RuntimeError: no open tab"})
+    try:
+        safari.handle_current_url()
+    except safari.LocalProcessError as exc:
+        assert "no open tab" in str(exc)
+    else:
+        raise AssertionError("expected LocalProcessError")
