@@ -1,6 +1,6 @@
 """
-safari.py
----------
+browser.py
+----------
 MCP tool handlers for Safari control via AppleScript, ported from
 local-mac-tool/Sources/LocalMacMCP/SafariTool.swift — which already just
 shelled out to osascript itself, so this is a direct 1:1 port.
@@ -265,3 +265,18 @@ def _routed(name: str, safari_fn):
 for _name in ("open", "navigate", "current_url", "current_title", "list_tabs", "close_tab",
               "close_all_tabs", "reload", "back", "forward", "screenshot", "js", "read"):
     globals()[f"handle_{_name}"] = _routed(_name, globals()[f"handle_{_name}"])
+
+
+def handle_pdf(outfile: str = None, width: str = None, height: str = None, landscape: bool = False) -> str:
+    """Print the front tab's URL to a vector PDF (headless Chromium re-render; Firefox cannot print).
+
+    The page is reloaded in a fresh Chromium, so cookies, login and in-page state are not carried over.
+    width/height take CSS lengths ("1080px", "210mm"); without them the page's @page size is used.
+    """
+    if os.environ.get("MAC_BROWSER", "firefox") == "safari":
+        raise LocalProcessError("pdf needs the Firefox backend; unset MAC_BROWSER=safari")
+    url = _firefox("current_url", {})
+    if not _check_allowed(url):
+        raise LocalProcessError(f"BLOCKED: '{url}' is not in the Safari allowlist.")
+    args = {"outfile": outfile, "width": width, "height": height, "landscape": landscape or None}
+    return _firefox("pdf", {k: v for k, v in args.items() if v is not None})

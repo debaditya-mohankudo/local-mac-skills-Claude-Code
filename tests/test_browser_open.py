@@ -1,7 +1,7 @@
-"""Tests for safari.handle_open. AppleScript is mocked; the Firefox daemon is mocked or unreachable."""
+"""Tests for browser.handle_open. AppleScript is mocked; the Firefox daemon is mocked or unreachable."""
 from __future__ import annotations
 
-import src.tools.safari as safari
+import src.tools.browser as browser
 
 
 def _patch(monkeypatch, out=""):
@@ -12,20 +12,20 @@ def _patch(monkeypatch, out=""):
         scripts.append(script)
         return out
 
-    monkeypatch.setattr(safari, "run_osascript", fake)
-    monkeypatch.setattr(safari, "_check_allowed", lambda url: True)
+    monkeypatch.setattr(browser, "run_osascript", fake)
+    monkeypatch.setattr(browser, "_check_allowed", lambda url: True)
     return scripts
 
 
 def test_default_open_uses_open_location(monkeypatch):
     scripts = _patch(monkeypatch)
-    assert safari.handle_open("https://example.com/a") == "Opened: https://example.com/a"
+    assert browser.handle_open("https://example.com/a") == "Opened: https://example.com/a"
     assert scripts == ['tell application "Safari" to open location "https://example.com/a"']
 
 
 def test_new_window_makes_a_document_and_activates(monkeypatch):
     scripts = _patch(monkeypatch)
-    result = safari.handle_open("https://example.com/a", new_window=True)
+    result = browser.handle_open("https://example.com/a", new_window=True)
     assert result == "Opened in new window: https://example.com/a"
     assert len(scripts) == 1
     assert 'make new document with properties {URL:"https://example.com/a"}' in scripts[0]
@@ -35,17 +35,17 @@ def test_new_window_makes_a_document_and_activates(monkeypatch):
 
 def test_url_quotes_cannot_break_out_of_the_applescript_string(monkeypatch):
     scripts = _patch(monkeypatch)
-    safari.handle_open('https://e.com/"&quit', new_window=True)
-    safari.handle_open('https://e.com/"&quit')
+    browser.handle_open('https://e.com/"&quit', new_window=True)
+    browser.handle_open('https://e.com/"&quit')
     assert all('https://e.com/\\"&quit' in s for s in scripts)
 
 
 def test_blocked_url_never_reaches_osascript(monkeypatch):
     scripts = _patch(monkeypatch)
-    monkeypatch.setattr(safari, "_check_allowed", lambda url: False)
+    monkeypatch.setattr(browser, "_check_allowed", lambda url: False)
     try:
-        safari.handle_open("https://blocked.example", new_window=True)
-    except safari.LocalProcessError:
+        browser.handle_open("https://blocked.example", new_window=True)
+    except browser.LocalProcessError:
         pass
     else:
         raise AssertionError("expected LocalProcessError")
@@ -56,37 +56,37 @@ def test_blocked_url_never_reaches_osascript(monkeypatch):
 
 def _daemon(monkeypatch, reply="ok"):
     monkeypatch.delenv("MAC_BROWSER", raising=False)
-    monkeypatch.setattr(safari, "_check_allowed", lambda url: True)
-    monkeypatch.setattr(safari, "run_osascript", lambda s: (_ for _ in ()).throw(AssertionError("AppleScript used")))
+    monkeypatch.setattr(browser, "_check_allowed", lambda url: True)
+    monkeypatch.setattr(browser, "run_osascript", lambda s: (_ for _ in ()).throw(AssertionError("AppleScript used")))
     calls = []
 
     def fake(op, args):
         calls.append((op, args))
         return reply
 
-    monkeypatch.setattr(safari, "_firefox", fake)
+    monkeypatch.setattr(browser, "_firefox", fake)
     return calls
 
 
 def test_default_backend_routes_to_the_daemon_not_applescript(monkeypatch):
     calls = _daemon(monkeypatch)
-    assert safari.handle_open("https://example.com/a", new_window=True) == "ok"
+    assert browser.handle_open("https://example.com/a", new_window=True) == "ok"
     assert calls == [("open", {"url": "https://example.com/a", "new_window": True})]
 
 
 def test_daemon_args_drop_none_and_keep_defaults(monkeypatch):
     calls = _daemon(monkeypatch)
-    safari.handle_screenshot()
-    safari.handle_read("text")
+    browser.handle_screenshot()
+    browser.handle_read("text")
     assert calls == [("screenshot", {}), ("read", {"mode": "text"})]
 
 
 def test_blocked_url_never_reaches_the_daemon(monkeypatch):
     calls = _daemon(monkeypatch)
-    monkeypatch.setattr(safari, "_check_allowed", lambda url: False)
+    monkeypatch.setattr(browser, "_check_allowed", lambda url: False)
     try:
-        safari.handle_navigate("https://blocked.example")
-    except safari.LocalProcessError:
+        browser.handle_navigate("https://blocked.example")
+    except browser.LocalProcessError:
         pass
     else:
         raise AssertionError("expected LocalProcessError")
@@ -95,11 +95,11 @@ def test_blocked_url_never_reaches_the_daemon(monkeypatch):
 
 def test_daemon_error_reply_becomes_local_process_error(monkeypatch):
     monkeypatch.delenv("MAC_BROWSER", raising=False)
-    monkeypatch.setattr(safari, "_ensure_daemon", lambda: None)
-    monkeypatch.setattr(safari, "_ask", lambda op, args, timeout=130: {"error": "RuntimeError: no open tab"})
+    monkeypatch.setattr(browser, "_ensure_daemon", lambda: None)
+    monkeypatch.setattr(browser, "_ask", lambda op, args, timeout=130: {"error": "RuntimeError: no open tab"})
     try:
-        safari.handle_current_url()
-    except safari.LocalProcessError as exc:
+        browser.handle_current_url()
+    except browser.LocalProcessError as exc:
         assert "no open tab" in str(exc)
     else:
         raise AssertionError("expected LocalProcessError")

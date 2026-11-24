@@ -12,6 +12,9 @@ Why Firefox: on 2026-11-23 a headless Chromium was dropped by NSE's Akamai
 (net::ERR_HTTP2_PROTOCOL_ERROR) while a plain headed Firefox loaded the
 option chain and the option-chain-v3 API. No stealth flags are used.
 
+Why Chromium for pdf: Playwright's page.pdf() is Chromium-only, so the `pdf` op prints the front
+tab's URL in a one-shot headless Chromium (no shared cookies or page state).
+
 State: one persistent context (profile under ~/.cache/mac-browser/profile, so
 cookies survive a restart), a list of pages, and one `active` page that plays
 the role of Safari's front tab. `open` without new_window makes a page but
@@ -29,6 +32,7 @@ import socket
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 STATE_DIR = Path(os.environ.get("MAC_BROWSER_DIR", Path.home() / ".cache" / "mac-browser"))
 SOCK = STATE_DIR / "sock"
@@ -41,6 +45,26 @@ READ_JS = {
     "title": "document.title",
     "selected": "window.getSelection().toString()",
 }
+
+
+def _chromium_exe(pw):
+    """Path of a Chromium to print with, or None when Playwright's own build is installed.
+
+    The pip Playwright expects one exact Chromium build and the cache often holds
+    a neighbour (chromium_headless_shell-1234 while 1255 is expected), so fall back
+    to the newest installed headless shell. MAC_BROWSER_CHROMIUM overrides both.
+    """
+    override = os.environ.get("MAC_BROWSER_CHROMIUM")
+    if override:
+        return override
+    if Path(pw.chromium.executable_path).exists():
+        return None
+    cache = Path.home() / "Library" / "Caches" / "ms-playwright"
+    found = sorted(cache.glob("chromium_headless_shell-*/chrome-headless-shell-mac-*/chrome-headless-shell"),
+                   key=lambda p: int(p.parts[-3].rsplit("-", 1)[1]))
+    if not found:
+        raise RuntimeError("no Chromium installed for pdf; run `playwright install chromium`")
+    return str(found[-1])
 
 
 class Browser:
@@ -115,6 +139,38 @@ class Browser:
         outfile = outfile or str(Path.home() / "Desktop" / "safari_screenshot.png")
         self._page().screenshot(path=outfile)
         return f"Screenshot saved: {outfile}"
+
+    def pdf(self, outfile=None, width=None, height=None, landscape=False):
+        """Print the front tab's URL to a vector PDF with a one-shot headless Chromium.
+
+        Playwright's page.pdf() is Chromium-only, so Firefox cannot do it. This
+        re-loads the URL in a fresh Chromium: no cookies, login or in-page state
+        from the Firefox tab survives (the URL's #hash does). Pass width/height
+        ("1080px", "210mm") for a fixed page size; otherwise the page's CSS
+        @page size is used, falling back to Letter.
+        """
+        url = self._page().url
+        if urlparse(url).scheme not in ("http", "https"):
+            raise ValueError(f"pdf supports http(s) pages only, not {url!r}")
+        outfile = outfile or str(Path.home() / "Desktop" / "browser_page.pdf")
+        launch = {"headless": True}
+        exe = _chromium_exe(self._pw)
+        if exe:
+            launch["executable_path"] = exe
+        chromium = self._pw.chromium.launch(**launch)
+        try:
+            page = chromium.new_context(locale="en-IN").new_page()
+            page.goto(url, wait_until="networkidle", timeout=45000)
+            page.evaluate("document.fonts.ready")  # web fonts must be in before printing
+            opts = {"path": outfile, "print_background": True, "landscape": bool(landscape)}
+            if width or height:
+                opts.update({k: v for k, v in (("width", width), ("height", height)) if v})
+            else:
+                opts["prefer_css_page_size"] = True
+            page.pdf(**opts)
+        finally:
+            chromium.close()
+        return f"PDF saved: {outfile}"
 
     def js(self, js):
         # Indirect eval gives Safari's `do JavaScript` semantics: a script of
