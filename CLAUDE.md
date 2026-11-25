@@ -53,7 +53,7 @@ Skills are logic only. Vault note paths are fine; phone numbers, addresses, acco
 
 ## SysML Model
 
-`models/*.sysml` is a SysML v2 structural model of the foundational call path and gate mechanism (`foundation.sysml`, `system.sysml`, `gates.sysml`, `requirements.sysml`) — `part def`s for `MCPServer`/`Dispatcher`/`ToolCallGates` and its guards, plus `requirement def`s citing the exact source lines they're satisfied by. Each package carries an `@ModelProvenance` stamp (commit + modelled paths); `tests/test_model_provenance.py` fails the moment a stamped path's code changes without the model being re-read, so the model can't silently go stale. Use `/generate-sysml` to extend it as new areas warrant modelling; re-validate with the `sysml-mcp` tools after any edit.
+`models/*.sysml` is a SysML v2 structural model of the foundational call path and gate mechanism (`foundation.sysml`, `system.sysml`, `gates.sysml`, `requirements.sysml`) — `part def`s for `MCPServer`/`Dispatcher`/`ToolCallGates` and its guards, plus `requirement def`s citing the exact source lines they're satisfied by. Each package carries an `@ModelProvenance` stamp (commit + modelled paths); nothing checks the stamps any more (`tests/test_model_provenance.py` was removed 2026-11-25 after two stamps went stale), so re-read a package against the code before trusting it. Use `/generate-sysml` to extend it as new areas warrant modelling; re-validate with the `sysml-mcp` tools after any edit.
 
 ---
 

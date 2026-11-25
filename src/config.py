@@ -33,12 +33,6 @@ class Settings(BaseSettings):
         description="Absolute path to the Obsidian vault root",
     )
 
-    # Vault SQLite table names
-    table_keyword_hints: str = Field(
-        default="vault_keyword_hints",
-        description="SQLite table name for the keyword hint index",
-    )
-
     # --- Swift CLI binary ---
     swift_binary: str = Field(
         default=str(Path.home() / "bin" / "local-mac-tool"),
@@ -57,18 +51,9 @@ class Settings(BaseSettings):
 
     @computed_field
     @property
-    def vault_index_db(self) -> Path:
-        return Path.home() / "Library/Mobile Documents/com~apple~CloudDocs/Databases/vault_index.sqlite"
-
-    @computed_field
-    @property
-    def vault_rag_db(self) -> Path:
-        return Path.home() / "Library/Mobile Documents/com~apple~CloudDocs/Databases/vault_rag"
-
-    @computed_field
-    @property
-    def vault_rag_tvim(self) -> Path:
-        return Path.home() / "Library/Mobile Documents/com~apple~CloudDocs/Databases/vault_rag.tvim"
+    def vault_live_index_db(self) -> Path:
+        # Kept current by the claude-hooks PostToolUse hook (src/tools/vault_index.py there).
+        return Path.home() / ".claude" / "vault_index.sqlite"
 
     # tool_hints.sqlite's path lives in tool_hooks._DB_PATH, its only reader, so
     # `mac` can log a call without importing this module (task:80010ea1).

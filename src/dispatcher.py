@@ -84,16 +84,14 @@ DOMAIN_MAP = {
                                        "links", "backlinks", "daily_read",
                                        "outline", "tags", "tasks", "stats", "section_search",
                                        "folder_search", "tags_search", "filename_search",
-                                       "vault_keyword_hints", "recent"]),
+                                       "recent"]),
     "time":      ("tools.time_tools", ["now", "alarm", "wait", "cancel", "play_sound"]),
     # The astrology domains (panchang, planets, astrology, aq, gochar) moved to
     # a separate private repository. They read birth data for identifiable
     # people, which cannot live in a repository intended to be public.
     "sound":     ("tools.sound",      ["list_devices", "get_output", "set_output",
                                        "get_volume", "set_volume", "mute", "unmute"]),
-    "vault_rag": ("tools.vault_rag",  ["index_vault", "query_vault", "fts_vault", "smart_search",
-                                       "index_status", "contains_section", "remove_section", "index_file",
-                                       "unindexed_files"]),
+    "vault_rag": ("tools.vault_rag",  ["fts_vault"]),
     "code_rag":  ("tools.code_rag",   ["query", "smart_search", "index_files"]),
     "market":    ("tools.market_intel_tools", ["gold_regime_history", "gold_regime_projection"]),
     "ollama_agent": ("tools.ollama_agent", ["run", "chat"]),

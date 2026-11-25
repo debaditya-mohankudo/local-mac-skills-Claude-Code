@@ -14,8 +14,6 @@ from tool_hooks import Refused
 
 VAULT_NAME          = cfg.vault_name
 VAULT_PATH          = cfg.vault_path
-VAULT_INDEX_DB      = cfg.vault_index_db
-TABLE_KEYWORD_HINTS = cfg.table_keyword_hints
 
 
 def _inside_vault(fp: Path, arg: str) -> Path:
@@ -88,11 +86,7 @@ def handle_delete(path: str) -> str:
     if not fp.exists():
         raise FileNotFoundError(f"Note not found: {path}")
     fp.unlink()
-    from tools.vault_rag import prune_file_sections
-    norm = str(fp.relative_to(VAULT_PATH))
-    pruned = prune_file_sections(norm)
-    suffix = f" ({pruned} RAG sections pruned)" if pruned else ""
-    return f"✓ Deleted: {path}{suffix}"
+    return f"✓ Deleted: {path}"
 
 
 def handle_move(path: str, to: str) -> str:
@@ -103,11 +97,7 @@ def handle_move(path: str, to: str) -> str:
         raise FileNotFoundError(f"Note not found: {path}")
     dst.parent.mkdir(parents=True, exist_ok=True)
     src.rename(dst)
-    from tools.vault_rag import prune_file_sections
-    norm = str(src.relative_to(VAULT_PATH))
-    pruned = prune_file_sections(norm)
-    suffix = f" ({pruned} RAG sections pruned — re-index to add new path)" if pruned else ""
-    return f"✓ Moved: {path} → {to}{suffix}"
+    return f"✓ Moved: {path} → {to}"
 
 
 def handle_list(path: str = "") -> str:
@@ -116,34 +106,6 @@ def handle_list(path: str = "") -> str:
                    if not any(p.startswith(".") for p in f.parts))
     return "\n".join(f for f in files if not path or f.startswith(path))
 
-
-
-def handle_vault_keyword_hints(limit: int = 20) -> str:
-    """Show frequently searched keywords ranked by search count."""
-    db = VAULT_INDEX_DB
-    if not db.exists():
-        return "Index not found."
-    try:
-        conn = sqlite3.connect(db)
-        cur = conn.cursor()
-        cur.execute(
-            f"SELECT keyword, count, last_searched, top_file, domain FROM {TABLE_KEYWORD_HINTS} ORDER BY count DESC LIMIT ?",
-            (limit,),
-        )
-        rows = cur.fetchall()
-        conn.close()
-    except sqlite3.OperationalError:
-        return f"{TABLE_KEYWORD_HINTS} table not found. Run: uv run python tools/index_vault_sections.py"
-
-    if not rows:
-        return []
-
-    lines = [f"Top {len(rows)} searched keywords:\n"]
-    for keyword, count, last, top_file, domain in rows:
-        domain_str = f"[{domain}]" if domain else ""
-        file_str = f" → {top_file}" if top_file else ""
-        lines.append(f"  {count:>4}×  {keyword:<25} {domain_str:<16}{file_str}  (last: {last})")
-    return "\n".join(lines)
 
 
 def handle_links(path: str) -> str:
@@ -235,11 +197,6 @@ def handle_stats() -> str:
     return f"Vault: {VAULT_NAME}\nTotal notes: {len(all_files)}"
 
 
-def _vault_db() -> sqlite3.Connection | None:
-    db = VAULT_INDEX_DB
-    return sqlite3.connect(db) if db.exists() else None
-
-
 def _fts_query(terms: str) -> str:
     """Convert a plain search string to an FTS5 query.
 
@@ -250,80 +207,65 @@ def _fts_query(terms: str) -> str:
     return " AND ".join(f'"{t}"' for t in tokens) if tokens else '""'
 
 
-def handle_section_search(query: str, tag: str = "", folder: str = "", limit: int = 20) -> str:
-    """Search vault section headings by keyword, frontmatter tag, or folder path.
+def _live_db() -> sqlite3.Connection | None:
+    """Read-only connection to the live index (~/.claude/vault_index.sqlite), or None if absent."""
+    db = cfg.vault_live_index_db
+    return sqlite3.connect(f"file:{db}?mode=ro", uri=True) if db.exists() else None
 
-    Uses the pre-built FTS5 section index (vault_index.sqlite).
-    Run tools/index_vault_sections.py to rebuild the index after adding notes.
+
+_LIVE_INDEX_MISSING = "Live vault index not found at ~/.claude/vault_index.sqlite. Run: uv run python -m src.tools.vault_index (in claude-hooks)"
+
+
+def handle_section_search(query: str, tag: str = "", folder: str = "", limit: int = 20) -> str:
+    """Search vault sections by keyword (heading or body), frontmatter tag, or folder path.
+
+    Reads the live index (~/.claude/vault_index.sqlite; sections + fts + tags tables).
 
     Args:
-        query:  Keyword to match against section headings / keywords (FTS5). Pass "" to list all.
-        tag:    Filter by frontmatter tag (FTS5 match against tags column).
+        query:  Keyword matched against section headings and bodies (FTS5). Pass "" to list all.
+        tag:    Filter to notes carrying this exact tag.
         folder: Filter by vault folder path (partial LIKE match).
         limit:  Max results to return (default 20).
     """
-    conn = _vault_db()
+    conn = _live_db()
     if not conn:
-        return "Section index not found. Run: uv run python tools/index_vault_sections.py"
+        return _LIVE_INDEX_MISSING
 
-    cur = conn.cursor()
-
-    # Build FTS5 column filters — query hits section+keywords, tag hits tags column
-    fts_parts = []
+    where, params = [], []
+    sql = "SELECT s.path, s.heading, s.level FROM sections s"
     if query:
-        fts_parts.append(f"{{section keywords}} : {_fts_query(query)}")
+        sql = "SELECT s.path, s.heading, s.level FROM fts JOIN sections s ON s.id = fts.rowid"
+        where.append("fts MATCH ?")
+        params.append(_fts_query(query))
     if tag:
-        fts_parts.append(f"{{tags}} : {_fts_query(tag)}")
+        where.append("s.path IN (SELECT path FROM tags WHERE LOWER(tag) = LOWER(?))")
+        params.append(tag.lstrip("#"))
+    if folder:
+        where.append("LOWER(s.path) LIKE LOWER(?)")
+        params.append(f"%{folder}%")
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY " + ("rank, " if query else "") + "s.path, s.id LIMIT ?"
+    params.append(limit)
 
     try:
-        if fts_parts:
-            fts_expr = " AND ".join(fts_parts)
-            if folder:
-                cur.execute(
-                    """SELECT s.file, s.section, s.level
-                       FROM sections_fts f
-                       JOIN sections s ON s.id = f.rowid
-                       WHERE sections_fts MATCH ?
-                         AND LOWER(s.folder) LIKE LOWER(?)
-                       ORDER BY rank, s.file, s.id LIMIT ?""",
-                    (fts_expr, f"%{folder}%", limit),
-                )
-            else:
-                cur.execute(
-                    """SELECT s.file, s.section, s.level
-                       FROM sections_fts f
-                       JOIN sections s ON s.id = f.rowid
-                       WHERE sections_fts MATCH ?
-                       ORDER BY rank, s.file, s.id LIMIT ?""",
-                    (fts_expr, limit),
-                )
-        elif folder:
-            cur.execute(
-                """SELECT file, section, level FROM sections
-                   WHERE LOWER(folder) LIKE LOWER(?) ORDER BY file, id LIMIT ?""",
-                (f"%{folder}%", limit),
-            )
-        else:
-            cur.execute("SELECT file, section, level FROM sections ORDER BY file, id LIMIT ?", (limit,))
-
-        rows = cur.fetchall()
+        rows = conn.execute(sql, params).fetchall()
     except sqlite3.OperationalError as e:
-        conn.close()
         return f"Search error (try rebuilding index): {e}"
-
-    conn.close()
+    finally:
+        conn.close()
 
     if not rows:
         return []
 
     lines = []
     current_file = None
-    for file, section, level in rows:
+    for file, heading, level in rows:
         if file != current_file:
             lines.append(f"\n{file}")
             current_file = file
-        indent = "  " if level == 3 else ""
-        lines.append(f"  {indent}{'###' if level == 3 else '##'} {section}")
+        indent = "  " * max(level - 1, 0)
+        lines.append(f"  {indent}{'#' * level if level else '(preamble)'} {heading or ''}".rstrip())
     lines.append(f"\n({len(rows)} results)")
     return "\n".join(lines).strip()
 
@@ -335,26 +277,19 @@ def handle_tags_search(query: str = "", limit: int = 30) -> str:
         query: Partial tag name to filter (e.g. "raga", "indipop"). Pass "" to list all tags.
         limit: Max tags to return, sorted by count descending (default 30).
     """
-    conn = _vault_db()
+    # Reads the live index (~/.claude/vault_index.sqlite), not the stale iCloud copy removed 2026-11-25.
+    conn = _live_db()
     if not conn:
-        return "Section index not found. Run: uv run python tools/index_vault_sections.py"
+        return _LIVE_INDEX_MISSING
 
     cur = conn.cursor()
     if query:
-        try:
-            cur.execute(
-                """SELECT t.tag, t.count FROM tags_fts f
-                   JOIN tags t ON t.rowid = f.rowid
-                   WHERE tags_fts MATCH ? ORDER BY t.count DESC LIMIT ?""",
-                (_fts_query(query), limit),
-            )
-        except sqlite3.OperationalError:
-            cur.execute(
-                "SELECT tag, count FROM tags WHERE LOWER(tag) LIKE LOWER(?) ORDER BY count DESC LIMIT ?",
-                (f"%{query}%", limit),
-            )
+        cur.execute(
+            "SELECT tag, COUNT(*) AS n FROM tags WHERE LOWER(tag) LIKE LOWER(?) GROUP BY tag ORDER BY n DESC LIMIT ?",
+            (f"%{query}%", limit),
+        )
     else:
-        cur.execute("SELECT tag, count FROM tags ORDER BY count DESC LIMIT ?", (limit,))
+        cur.execute("SELECT tag, COUNT(*) AS n FROM tags GROUP BY tag ORDER BY n DESC LIMIT ?", (limit,))
     rows = cur.fetchall()
     conn.close()
 
@@ -399,33 +334,24 @@ def handle_folder_search(tag: str, limit: int = 20) -> str:
         tag:   Topic tag to search for (partial match, e.g. "astrology", "market_intel").
         limit: Max folders to return (default 20).
     """
-    conn = _vault_db()
+    conn = _live_db()
     if not conn:
-        return "Section index not found. Run: uv run python tools/index_vault_sections.py"
-
-    cur = conn.cursor()
-    try:
-        cur.execute(
-            """SELECT f.folder, f.folder_tags FROM folders_fts ff
-               JOIN folders f ON f.rowid = ff.rowid
-               WHERE folders_fts MATCH ? ORDER BY f.folder LIMIT ?""",
-            (_fts_query(tag), limit),
-        )
-    except sqlite3.OperationalError:
-        cur.execute(
-            "SELECT folder, folder_tags FROM folders WHERE LOWER(folder_tags) LIKE LOWER(?) ORDER BY folder LIMIT ?",
-            (f"%{tag}%", limit),
-        )
-    rows = cur.fetchall()
+        return _LIVE_INDEX_MISSING
+    # A folder's tags are the union of its notes' tags (folder = the note's directory).
+    per_folder: dict[str, set[str]] = {}
+    for path, t in conn.execute("SELECT path, tag FROM tags"):
+        per_folder.setdefault(os.path.dirname(path) or ".", set()).add(t)
     conn.close()
 
-    if not rows:
+    needle = tag.lower()
+    hits = sorted((f, sorted(ts)) for f, ts in per_folder.items() if any(needle in t.lower() for t in ts))[:limit]
+    if not hits:
         return []
 
     lines = [f"Folders matching '{tag}':\n"]
-    for folder, folder_tags in rows:
+    for folder, folder_tags in hits:
         lines.append(f"  {folder}")
-        lines.append(f"    tags: {folder_tags}\n")
+        lines.append(f"    tags: {', '.join(folder_tags)}\n")
     return "\n".join(lines).strip()
 
 

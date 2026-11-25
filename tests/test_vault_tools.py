@@ -4,7 +4,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import tools.vault as vault
-import tools.vault_rag as vault_rag
 
 
 class TestVaultPath:
@@ -53,7 +52,6 @@ class TestVaultContainment:
         vault.handle_outline,
         vault.handle_tags,
         vault.handle_tasks,
-        lambda a: vault_rag.handle_index_file(a),
     ])
     def test_escape_refused_and_outside_untouched(self, vault_root, escape, call):
         with pytest.raises(PermissionError):
@@ -64,7 +62,6 @@ class TestVaultContainment:
     @pytest.mark.parametrize("escape", FOLDER_ESCAPES)
     @pytest.mark.parametrize("call", [
         lambda f: vault.handle_filename_search("secret", f),
-        lambda f: vault_rag.handle_unindexed_files(f),
     ])
     def test_folder_escape_refused(self, vault_root, escape, call):
         with pytest.raises(PermissionError):
