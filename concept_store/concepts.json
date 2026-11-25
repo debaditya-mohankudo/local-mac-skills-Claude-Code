@@ -117,7 +117,7 @@
         "handle_recent does not scan: created/edited rows reflect the last `mac vault_log scan`, reads reflect log_read calls"
       ],
       "created_at": "2026-11-03T06:00:04.661025+00:00",
-      "description": "Handlers behind `mac vault`: note read/write/search plus handle_recent, which reports vault files created, edited or read by shelling out to stock-tracker-mcp's vault_file_log.py.",
+      "description": "Handlers behind `mac vault`: note read/write/search plus handle_recent, which reports vault files created, edited or read by shelling out to cli-graph's mac/vault_file_log.py (in stock-tracker-mcp until 2026-11-25).",
       "evidence": [
         "src/tools/vault.py:handle_recent",
         "src/dispatcher.py:DOMAIN_MAP"

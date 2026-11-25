@@ -357,7 +357,8 @@ def handle_folder_search(tag: str, limit: int = 20) -> str:
 
 VAULT_LOG_SCRIPT = Path(os.environ.get(
     "MAC_VAULT_LOG_SCRIPT",
-    Path.home() / "workspace" / "stock-tracker-mcp" / "scripts" / "vault_file_log.py"))
+    # cli-graph owns the log since 2026-11-25 (task:371976dd); it was stock-tracker-mcp's scripts/.
+    Path.home() / "workspace" / "cli-graph" / "mac" / "vault_file_log.py"))
 
 
 def handle_recent(days: int = 1, kind: str = "both", since: str = "") -> list:
