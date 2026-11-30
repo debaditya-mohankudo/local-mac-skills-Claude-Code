@@ -43,7 +43,7 @@ Skills are logic only. Vault note paths are fine; phone numbers, addresses, acco
 
 `hooks/` contains 6 Python hooks fired by Claude Code events — `memory_loader.py` (UserPromptSubmit), `pre_tool_use.py` (PreToolUse), `stop_hook.py` + `tool_usage_logger.py` (Stop/PostToolUse). `~/.claude/hooks` is a symlink to this directory.
 
-**`sessions.db`** (`~/.claude/sessions.db`) — SQLite DB for live session state and persisted summaries. Two tables: `sessions` (per-session keywords, domains, injected memory names, state machine, turn counter, tasks) and `session_summaries` (compact snapshots saved by `session-compact-persist`, with tags).
+**`sessions.db`** (`~/.claude/sessions.db`, legacy, no longer written) — SQLite DB for live session state and persisted summaries. Two tables: `sessions` (per-session keywords, domains, injected memory names, state machine, turn counter, tasks) and `session_summaries` (compact snapshots saved by `session-compact-persist`, with tags).
 
 ---
 
@@ -63,10 +63,10 @@ Skills are logic only. Vault note paths are fine; phone numbers, addresses, acco
 | --- | --- | --- |
 | `MEMORY.sqlite` | `~/.claude/MEMORY.sqlite` | Persistent memories (feedback, user, project, reference) — injected by `memory_loader.py` hook on every prompt |
 | `tool_hints.sqlite` | `~/Library/Mobile Documents/com~apple~CloudDocs/Databases/tool_hints.sqlite` | MCP tool usage history for hint scoring; also holds `bash_audit` table |
-| `vault_index.sqlite` | `~/Library/Mobile Documents/com~apple~CloudDocs/Databases/vault_index.sqlite` | Vault FTS index + TurboVec semantic embeddings used by `vault_rag__smart_search` |
-| `sessions.db` | `~/.claude/sessions.db` | Live session state (`sessions`) and compact summary snapshots (`session_summaries`, `prompt_tool_calls`) |
+| `vault_index.sqlite` | `~/.claude/vault_index.sqlite` | Vault index (files, tags, sections, FTS) |
+| `sessions.db` (legacy) | `~/.claude/sessions.db` | Live session state (`sessions`) and compact summary snapshots (`session_summaries`, `prompt_tool_calls`) |
 
-All iCloud-hosted DBs (`tool_hints.sqlite`, `vault_index.sqlite`) sync across devices automatically.
+The iCloud-hosted `tool_hints.sqlite` syncs across devices automatically.
 
 ---
 
@@ -103,7 +103,7 @@ All iCloud-hosted DBs (`tool_hints.sqlite`, `vault_index.sqlite`) sync across de
 - **Always check injected memories before asking the user for any information** in these domains: personal data (health, profile), stock markets, portfolio, contacts
 - Global memories (priority=1) are always injected via `additionalSystemPrompt` — no tool call needed
 - Order: injected memories → vault search → only then ask the user
-- **Search tools:** use `memory__search` for SQLite memories (auto-retries individual keywords on zero results), `vault_rag__smart_search` for vault notes (hybrid FTS + semantic, one shot)
+- **Search tools:** use `memory__search` for SQLite memories (auto-retries individual keywords on zero results), `mac vault_rag fts_vault` for vault notes (keyword full-text)
 
 ---
 
@@ -127,4 +127,4 @@ Package manager: `uv` — use `uv run` not `python` directly.
 - Always use `/gc-gp` for commits (runs personal data guardrail)
 - Always sync `~/.claude/skills/<name>/` changes back to `skills/<name>/` in this repo for non-`local-mac-*` skills only
 - Work milestones → `claude` calendar on Mac
-- Before writing any Python code: search vault docs via RAG (`vault_rag__smart_search "<topic>"` in folder `Documentation/passive_learning_coding`) for established patterns — centralized logging, try/except/else, generator pipelines, stability patterns, etc.
+- Before writing any Python code: search vault docs via RAG (`mac vault_rag fts_vault "<topic>"` in folder `Documentation/passive_learning_coding`) for established patterns — centralized logging, try/except/else, generator pipelines, stability patterns, etc.
