@@ -6,7 +6,7 @@ is embedded directly in dispatcher.py:_wrap instead — the one choke point
 every domain__action tool call already funnels through — so logging and
 blocking pre-checks hold regardless of which host is driving the server.
 
-Mirrors tool_hints.sqlite's existing bash_audit table (same DB, same shape:
+Mirrors the shape of claude-hooks' bash_audit table (
 ok/error/blocked/reason/ts) one level up, for MCP tool calls instead of Bash
 commands.
 """
@@ -25,7 +25,7 @@ from typing import Callable
 # (pydantic-settings) costs ~110 ms to import, and `mac` imports this module to
 # log every call it makes outside the dispatcher (task:80010ea1). Tests set
 # _DB_PATH directly.
-_DB_PATH = Path.home() / "Library/Mobile Documents/com~apple~CloudDocs/Databases/tool_hints.sqlite"
+_DB_PATH = Path.home() / ".claude/mac_tool_calls.sqlite"
 
 
 def db_path():

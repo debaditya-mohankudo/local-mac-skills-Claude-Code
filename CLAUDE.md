@@ -62,11 +62,11 @@ Skills are logic only. Vault note paths are fine; phone numbers, addresses, acco
 | DB | Path | Purpose |
 | --- | --- | --- |
 | `MEMORY.sqlite` | `~/.claude/MEMORY.sqlite` | Persistent memories (feedback, user, project, reference) — injected by `memory_loader.py` hook on every prompt |
-| `tool_hints.sqlite` | `~/Library/Mobile Documents/com~apple~CloudDocs/Databases/tool_hints.sqlite` | MCP tool usage history for hint scoring; also holds `bash_audit` table |
+| `mac_tool_calls.sqlite` | `~/.claude/mac_tool_calls.sqlite` | MCP tool usage history for hint scoring; also holds `bash_audit` table |
 | `vault_index.sqlite` | `~/.claude/vault_index.sqlite` | Vault index (files, tags, sections, FTS) |
 | `sessions.db` (legacy) | `~/.claude/sessions.db` | Live session state (`sessions`) and compact summary snapshots (`session_summaries`, `prompt_tool_calls`) |
 
-The iCloud-hosted `tool_hints.sqlite` syncs across devices automatically.
+`mac_tool_calls.sqlite` is local; a daily snapshot goes to iCloud `Databases/backups/`.
 
 ---
 

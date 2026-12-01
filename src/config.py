@@ -55,7 +55,7 @@ class Settings(BaseSettings):
         # Kept current by the claude-hooks PostToolUse hook (src/tools/vault_index.py there).
         return Path.home() / ".claude" / "vault_index.sqlite"
 
-    # tool_hints.sqlite's path lives in tool_hooks._DB_PATH, its only reader, so
+    # mac_tool_calls.sqlite's path lives in tool_hooks._DB_PATH, its only reader, so
     # `mac` can log a call without importing this module (task:80010ea1).
 
     # --- OpenConnector (Gmail/Calendar/Drive gateway) ---

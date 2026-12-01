@@ -52,7 +52,7 @@
         "log_call(domain, action, kwargs, ok=, error=, ...) writes one row and never raises; a logging failure must not change a caller's output or exit code."
       ],
       "created_at": "2026-08-07T07:38:43.000000+00:00",
-      "description": "Host-agnostic pre/post hook mechanism around every local-mac tool call, run by dispatcher.invoke (used by the MCP tools' _wrap and by the `mac` CLI) rather than relying on external settings.json hooks. Runs pre-check gates that can block a call outright, then logs every call's outcome to tool_hints.sqlite; the gates read that same log. log_call() is the public entry point cli-graph uses for verbs that never reach the dispatcher.",
+      "description": "Host-agnostic pre/post hook mechanism around every local-mac tool call, run by dispatcher.invoke (used by the MCP tools' _wrap and by the `mac` CLI) rather than relying on external settings.json hooks. Runs pre-check gates that can block a call outright, then logs every call's outcome to mac_tool_calls.sqlite; the gates read that same log. log_call() is the public entry point cli-graph uses for verbs that never reach the dispatcher.",
       "evidence": [
         "src/tool_hooks.py:_PRECHECKS",
         "src/tool_hooks.py:tool_called",
