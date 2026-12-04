@@ -42,8 +42,8 @@ package LocalMacSystem {
         /*
          * The domain packages listed in Dispatcher's DOMAIN_MAP (mail,
          * imessage, contacts, calendar, reminders, notes, music, safari,
-         * system, podcasts, vpn, vault, time, sound, vault_rag, code_rag,
-         * market, ollama_agent, connector). Each exposes handle_<action>
+         * system, podcasts, vpn, vault, time, sound, vault_rag,
+         * market, connector). Each exposes handle_<action>
          * functions; Dispatcher is the only caller that invokes them
          * directly, always through the invoke/_wrap gate boundary. A
          * handler returns [] when nothing matched.

@@ -92,9 +92,7 @@ DOMAIN_MAP = {
     "sound":     ("tools.sound",      ["list_devices", "get_output", "set_output",
                                        "get_volume", "set_volume", "mute", "unmute"]),
     "vault_rag": ("tools.vault_rag",  ["fts_vault"]),
-    "code_rag":  ("tools.code_rag",   ["query", "smart_search", "index_files"]),
     "market":    ("tools.market_intel_tools", ["gold_regime_history", "gold_regime_projection"]),
-    "ollama_agent": ("tools.ollama_agent", ["run", "chat"]),
     # "git" removed — the agent already has git through its own shell, and a
     # second path to it here duplicated that surface without adding anything.
     # "portfolio" removed — it held financial holdings, which this repo's own
