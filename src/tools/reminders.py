@@ -8,13 +8,14 @@ ground for list/create/update/complete/delete (plus `lists`), referencing remind
 AppleScript `id` property, which is stable like EventKit's
 calendarItemIdentifier).
 
-`list` and `lists` read through EventKit (PyObjC), in a short-lived child
-process as calendar.py does: the AppleScript versions cost ~4s per bulk
+`list`, `lists`, `complete` and `delete` go through
+EventKit (PyObjC), in a short-lived child process as calendar.py does: the
+AppleScript versions cost ~4s per bulk
 property fetch (~23s for `list`, ~7.5s for `lists`) because Reminders.app
 answers each Apple Event slowly; EventKit does the same read in ~1s. Reminder
 ids are emitted in the AppleScript form (`x-apple-reminder://<UUID>`), so
-update/complete/delete, which still look reminders up through AppleScript,
-accept them unchanged. create/update/complete/delete stay on AppleScript.
+update, which still looks reminders up through AppleScript, accepts them
+unchanged. create and update stay on AppleScript.
 
 Performance note (AppleScript paths): naive per-item AppleScript property access (`id of r`,
 `due date of r`, ... inside a `repeat with r in reminders of lst`) is
@@ -172,6 +173,35 @@ def _do_list(list: str = None, include_completed: bool = False) -> dict:
     return {"reminders": [entry for _, entry in rows]}
 
 
+def _find(store, reminder_id: str):
+    import EventKit
+    item = store.calendarItemWithIdentifier_(reminder_id.removeprefix(_ID_PREFIX))
+    if item is None or not item.isKindOfClass_(EventKit.EKReminder):
+        raise ValueError(f"Reminder not found: {reminder_id}")
+    return item
+
+
+def _do_complete(id: str) -> str:
+    store = _require_store()
+    r = _find(store, id)
+    title = r.title() or ""
+    r.setCompleted_(True)
+    ok, err = store.saveReminder_commit_error_(r, True, None)
+    if not ok:
+        raise RuntimeError(f"Could not complete reminder: {err}")
+    return title
+
+
+def _do_delete(id: str) -> str:
+    store = _require_store()
+    r = _find(store, id)
+    title = r.title() or ""
+    ok, err = store.removeReminder_commit_error_(r, True, None)
+    if not ok:
+        raise RuntimeError(f"Could not delete reminder: {err}")
+    return title
+
+
 def _run_isolated(op: str, **kwargs):
     """Run `_do_<op>` in a short-lived child (same pattern, same reason as
     calendar._run_isolated: no EventKit state survives between calls). The
@@ -199,7 +229,8 @@ def _run_isolated(op: str, **kwargs):
 
 def _worker_main(argv: list[str]) -> int:
     op = argv[0]
-    fn = {"list": _do_list, "lists": _do_lists}.get(op)
+    fn = {"list": _do_list, "lists": _do_lists,
+          "complete": _do_complete, "delete": _do_delete}.get(op)
     try:
         if fn is None:
             raise ValueError(f"Unknown reminders worker op: {op}")
@@ -302,7 +333,7 @@ def handle_complete(id: str) -> str:
     """Mark a reminder complete by its identifier."""
     if not id:
         raise ValueError("Missing required argument: id")
-    title = run_osascript(_act_on_reminder_script(id, "set completed of r to true"))
+    title = _run_isolated("complete", id=id)
     return f"Completed: '{title}'"
 
 
@@ -310,7 +341,7 @@ def handle_delete(id: str) -> str:
     """Delete a reminder by its identifier."""
     if not id:
         raise ValueError("Missing required argument: id")
-    title = run_osascript(_act_on_reminder_script(id, "delete r"))
+    title = _run_isolated("delete", id=id)
     return f"Deleted reminder '{title}'"
 
 

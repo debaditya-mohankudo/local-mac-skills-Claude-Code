@@ -1,4 +1,4 @@
-"""list/lists read through an EventKit child process, not AppleScript (AppleScript cost ~4s per property fetch)."""
+"""list/lists/complete/delete go through an EventKit child process, not AppleScript (AppleScript cost ~4s per property fetch)."""
 import json
 import subprocess
 from types import SimpleNamespace
@@ -52,3 +52,25 @@ def test_due_string_matches_applescript_form():
                         hour=lambda: 18, minute=lambda: 30, second=lambda: 0)
     assert rem._due_str(c) == "Thursday, 5 November 2026 at 18:30:00"
     assert rem._due_str(None) is None
+
+
+@pytest.mark.parametrize("handler,op", [(rem.handle_complete, "complete"), (rem.handle_delete, "delete")])
+def test_complete_and_delete_delegate_to_worker(monkeypatch, handler, op):
+    seen = {}
+
+    def fake_run(cmd, input, **kw):
+        seen["op"], seen["input"] = cmd[-1], json.loads(input)
+        return _proc({"ok": True, "result": "T"})
+    monkeypatch.setattr(rem.subprocess, "run", fake_run)
+    monkeypatch.setattr(rem, "run_osascript", lambda *a, **k: pytest.fail("AppleScript used"))
+    assert "'T'" in handler("x-apple-reminder://U")
+    assert seen == {"op": op, "input": {"id": "x-apple-reminder://U"}}
+
+
+def test_find_strips_prefix_and_rejects_missing_id():
+    pytest.importorskip("EventKit")
+    asked = []
+    store = SimpleNamespace(calendarItemWithIdentifier_=lambda i: asked.append(i))
+    with pytest.raises(ValueError, match="not found"):
+        rem._find(store, "x-apple-reminder://U")
+    assert asked == ["U"]
