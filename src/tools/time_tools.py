@@ -61,7 +61,7 @@ def handle_cancel(pid: int) -> str:
 
 
 def handle_alarm(time: str, label: str = "Alarm", reminder: bool = False) -> str:
-    """Set an alarm at HH:MM (24h). Optionally also creates an Apple Reminder."""
+    """Set an alarm at HH:MM (24h): at that hour plays the Glass sound and shows an alert. Optionally also creates an Apple Reminder."""
     if not time:
         raise ValueError("Missing required argument: time (HH:MM)")
     parts = time.split(":")
@@ -97,7 +97,7 @@ def handle_alarm(time: str, label: str = "Alarm", reminder: bool = False) -> str
 
 
 def handle_wait(minutes: float, label: str = "Timer") -> str:
-    """Start a countdown timer for N minutes. Fires a macOS notification when done."""
+    """Start a countdown timer for N minutes (play a sound after N minutes): when it ends plays the Glass sound on repeat and shows an alert."""
     if minutes <= 0:
         raise ValueError("minutes must be positive.")
 
