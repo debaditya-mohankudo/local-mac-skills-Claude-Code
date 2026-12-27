@@ -1,4 +1,4 @@
-"""list/lists/complete/delete go through an EventKit child process, not AppleScript (AppleScript cost ~4s per property fetch)."""
+"""Every reminders operation goes through an EventKit child process, not AppleScript (~4s per property fetch, no recurrence)."""
 import json
 import subprocess
 from types import SimpleNamespace
@@ -19,7 +19,6 @@ def test_list_delegates_to_worker_not_osascript(monkeypatch):
         seen["cmd"], seen["input"] = cmd, json.loads(input)
         return _proc({"ok": True, "result": {"reminders": []}})
     monkeypatch.setattr(rem.subprocess, "run", fake_run)
-    monkeypatch.setattr(rem, "run_osascript", lambda *a, **k: pytest.fail("AppleScript used"))
     assert rem.handle_list("home", True) == {"reminders": []}
     assert seen["cmd"][-2:] == ["src.tools.reminders", "list"]
     assert seen["input"] == {"list": "home", "include_completed": True}
@@ -62,7 +61,6 @@ def test_complete_and_delete_delegate_to_worker(monkeypatch, handler, op):
         seen["op"], seen["input"] = cmd[-1], json.loads(input)
         return _proc({"ok": True, "result": "T"})
     monkeypatch.setattr(rem.subprocess, "run", fake_run)
-    monkeypatch.setattr(rem, "run_osascript", lambda *a, **k: pytest.fail("AppleScript used"))
     assert "'T'" in handler("x-apple-reminder://U")
     assert seen == {"op": op, "input": {"id": "x-apple-reminder://U"}}
 
@@ -74,3 +72,70 @@ def test_find_strips_prefix_and_rejects_missing_id():
     with pytest.raises(ValueError, match="not found"):
         rem._find(store, "x-apple-reminder://U")
     assert asked == ["U"]
+
+
+def _capture(monkeypatch, result):
+    seen = {}
+
+    def fake_run(cmd, input, **kw):
+        seen["op"], seen["input"] = cmd[-1], json.loads(input)
+        return _proc({"ok": True, "result": result})
+    monkeypatch.setattr(rem.subprocess, "run", fake_run)
+    return seen
+
+
+def test_create_delegates_and_reports_id_and_repeat(monkeypatch):
+    seen = _capture(monkeypatch, {"list": "home", "id": "x-apple-reminder://U"})
+    msg = rem.handle_create("T", "home", "2027-01-01T16:30:00", "n", "weekly")
+    assert msg == "Created reminder 'T' in 'home' (id x-apple-reminder://U), repeats weekly"
+    assert seen == {"op": "create", "input": {
+        "title": "T", "list": "home", "due_date": "2027-01-01T16:30:00", "notes": "n", "recurrence": "weekly"}}
+
+
+@pytest.mark.parametrize("kw,match", [
+    ({"recurrence": "hourly", "due_date": "2027-01-01"}, "Invalid recurrence"),
+    ({"recurrence": "weekly"}, "needs a due_date")])
+def test_create_refuses_a_recurrence_it_cannot_apply(monkeypatch, kw, match):
+    monkeypatch.setattr(rem.subprocess, "run", lambda *a, **k: pytest.fail("worker started"))
+    with pytest.raises(ValueError, match=match):
+        rem.handle_create("T", **kw)
+
+
+def test_update_delegates_and_clearing_notes_counts_as_a_change(monkeypatch):
+    seen = _capture(monkeypatch, "old")
+    assert rem.handle_update("U", notes="") == "Updated 'old': notes"
+    assert seen == {"op": "update", "input": {"id": "U", "title": None, "due_date": None, "notes": ""}}
+    with pytest.raises(ValueError, match="Nothing to update"):
+        rem.handle_update("U")
+
+
+def test_parse_due_keeps_wall_clock_time():
+    from datetime import datetime
+    assert rem._parse_due("2027-01-01T16:30:45Z") == datetime(2027, 1, 1, 16, 30)
+    assert rem._parse_due("2027-01-01") == datetime(2027, 1, 1)
+    with pytest.raises(ValueError, match="Invalid due_date"):
+        rem._parse_due("friday")
+
+
+def _reminder():
+    """An unsaved EKReminder; needs the framework, not Reminders access."""
+    ek = pytest.importorskip("EventKit")
+    return ek, ek.EKReminder.reminderWithEventStore_(ek.EKEventStore.alloc().init())
+
+
+def test_moving_the_due_date_moves_its_alarm_and_keeps_others():
+    from datetime import datetime
+    from Foundation import NSDate
+    ek, r = _reminder()
+    rem._set_due(r, "2027-01-01T16:30:00")
+    other = datetime(2026, 12, 31, 9).timestamp()
+    r.addAlarm_(ek.EKAlarm.alarmWithAbsoluteDate_(NSDate.dateWithTimeIntervalSince1970_(other)))
+    rem._set_due(r, "2027-01-08T10:00:00")
+    assert rem._due_dt(r.dueDateComponents()) == datetime(2027, 1, 8, 10)
+    assert sorted(a.absoluteDate().timeIntervalSince1970() for a in r.alarms()) == [
+        other, datetime(2027, 1, 8, 10).timestamp()]
+
+
+def test_recurrence_order_matches_eventkit_enum():
+    ek = pytest.importorskip("EventKit")
+    assert [getattr(ek, f"EKRecurrenceFrequency{n.title()}") for n in rem._RECURRENCES] == [0, 1, 2, 3]

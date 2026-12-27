@@ -1,38 +1,17 @@
 """
 reminders.py
 ------------
-MCP tool handlers for Reminders.app via AppleScript, ported from
-local-mac-tool/Sources/LocalMacMCP/RemindersTool.swift (which used native
-EventKit — AppleScript's `tell application "Reminders"` covers the same
-ground for list/create/update/complete/delete (plus `lists`), referencing reminders by their
-AppleScript `id` property, which is stable like EventKit's
-calendarItemIdentifier).
+MCP tool handlers for Reminders.app, ported from
+local-mac-tool/Sources/LocalMacMCP/RemindersTool.swift.
 
-`list`, `lists`, `complete` and `delete` go through
-EventKit (PyObjC), in a short-lived child process as calendar.py does: the
-AppleScript versions cost ~4s per bulk
-property fetch (~23s for `list`, ~7.5s for `lists`) because Reminders.app
-answers each Apple Event slowly; EventKit does the same read in ~1s. Reminder
-ids are emitted in the AppleScript form (`x-apple-reminder://<UUID>`), so
-update, which still looks reminders up through AppleScript, accepts them
-unchanged. create and update stay on AppleScript.
+Every operation goes through EventKit (PyObjC), in a short-lived child process
+as calendar.py does. AppleScript is not used: Reminders.app answers each Apple
+Event slowly (~4s per bulk property fetch) and its dictionary has no
+recurrence rules. Reminder ids keep the AppleScript form
+(`x-apple-reminder://<UUID>`), so ids stored earlier still resolve.
 
-Performance note (AppleScript paths): naive per-item AppleScript property access (`id of r`,
-`due date of r`, ... inside a `repeat with r in reminders of lst`) is
-pathologically slow — one Apple Event round-trip per property per item,
-measured at ~24s for 14 items with just id+name. Fetching whole properties
-in bulk (`id of every reminder of lst`) does the same work in one round-trip
-per property per list — measured at ~9s for 45 items with all 6 fields.
-Every script below uses the bulk form.
-
-Record/field separators use ASCII control characters (unit/record
-separator), not "|||"/"\\n" — reminder bodies can contain literal newlines,
-which would corrupt naive newline-based record splitting.
-
-Known gap vs. the Swift tool: recurrence (daily/weekly/monthly/yearly) is
-NOT supported here — Reminders.app's AppleScript dictionary doesn't expose
-recurrence-rule creation. A recurrence argument is accepted but ignored with
-a note in the return value, rather than silently dropped without saying so.
+EventKit adds no notification for a due date, where Reminders.app does, so
+create and update set an alarm at the due time themselves (_set_due).
 """
 from __future__ import annotations
 
@@ -43,8 +22,6 @@ import threading
 import traceback
 from pathlib import Path
 
-from local_process import run_osascript
-
 if __name__ != "__main__":
     # Handler signatures only; the EventKit worker (this module run as __main__)
     # skips pydantic's import cost.
@@ -54,39 +31,18 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _WORKER_TIMEOUT_S = 60
 _ID_PREFIX = "x-apple-reminder://"
 
-_FIELD_SEP = "ASCII character 31"  # unit separator
-_REC_SEP = "ASCII character 30"    # record separator
+_RECURRENCES = ("daily", "weekly", "monthly", "yearly")
 
 
-def _escape(s: str) -> str:
-    return s.replace("\\", "\\\\").replace('"', '\\"')
-
-
-def _missing(s: str) -> str | None:
-    return None if s in ("", "missing value") else s
-
-
-def _due_date_script(due_date: str, var: str) -> str:
-    """AppleScript setting `var`'s due date. Built via `current date` plus
-    explicit component assignment rather than an ISO string literal
-    (locale-fragile); day is reset to 1 first so e.g. a 31st `current date`
-    can't overflow when the month is set."""
+def _parse_due(due_date: str):
+    """ISO-8601 -> naive local datetime. Wall-clock time is kept and any UTC
+    offset dropped, as in calendar._local_dt."""
     from datetime import datetime
     try:
         dt = datetime.fromisoformat(due_date.replace("Z", "+00:00"))
     except ValueError:
         raise ValueError("Invalid due_date format. Use ISO-8601, e.g. 2026-04-11T09:00:00")
-    return f'''
-            set dueD to current date
-            set day of dueD to 1
-            set year of dueD to {dt.year}
-            set month of dueD to {dt.month}
-            set day of dueD to {dt.day}
-            set hours of dueD to {dt.hour}
-            set minutes of dueD to {dt.minute}
-            set seconds of dueD to 0
-            set due date of {var} to dueD
-        '''
+    return dt.replace(second=0, microsecond=0, tzinfo=None)
 
 
 def _require_store():
@@ -181,6 +137,78 @@ def _find(store, reminder_id: str):
     return item
 
 
+def _set_due(r, due_date: str) -> None:
+    """Set the due date and an alarm at that time. An alarm at the old due time
+    is replaced; alarms the user set for other times are kept."""
+    import EventKit
+    from Foundation import NSCalendar, NSDate, NSDateComponents, NSTimeZone
+    dt = _parse_due(due_date)
+    old = _due_dt(r.dueDateComponents())
+    for a in r.alarms() or []:
+        at = a.absoluteDate()
+        if old and at is not None and abs(at.timeIntervalSince1970() - old.timestamp()) < 1:
+            r.removeAlarm_(a)
+    c = NSDateComponents.alloc().init()
+    c.setCalendar_(NSCalendar.calendarWithIdentifier_("gregorian"))
+    c.setTimeZone_(NSTimeZone.localTimeZone())
+    c.setYear_(dt.year)
+    c.setMonth_(dt.month)
+    c.setDay_(dt.day)
+    c.setHour_(dt.hour)
+    c.setMinute_(dt.minute)
+    c.setSecond_(0)
+    r.setDueDateComponents_(c)
+    r.addAlarm_(EventKit.EKAlarm.alarmWithAbsoluteDate_(
+        NSDate.dateWithTimeIntervalSince1970_(dt.timestamp())))
+
+
+def _do_create(title: str, list: str = None, due_date: str = None,
+               notes: str = None, recurrence: str = None) -> dict:
+    import EventKit
+    store = _require_store()
+    if list:
+        cal = next((c for c in store.calendarsForEntityType_(EventKit.EKEntityTypeReminder)
+                    if c.title() == list), None)
+        if cal is None:
+            raise ValueError(f"Reminder list not found: {list}")
+    else:
+        cal = store.defaultCalendarForNewReminders()
+        if cal is None:
+            raise ValueError("No default reminder list; pass list")
+    r = EventKit.EKReminder.reminderWithEventStore_(store)
+    r.setCalendar_(cal)
+    r.setTitle_(title)
+    if notes:
+        r.setNotes_(notes)
+    if due_date:
+        _set_due(r, due_date)
+    if recurrence:
+        # EventKit's frequency enum is daily=0, weekly=1, monthly=2, yearly=3.
+        r.addRecurrenceRule_(
+            EventKit.EKRecurrenceRule.alloc().initRecurrenceWithFrequency_interval_end_(
+                _RECURRENCES.index(recurrence), 1, None))
+    ok, err = store.saveReminder_commit_error_(r, True, None)
+    if not ok:
+        raise RuntimeError(f"Could not create reminder: {err}")
+    return {"list": cal.title(), "id": _ID_PREFIX + r.calendarItemIdentifier()}
+
+
+def _do_update(id: str, title: str = None, due_date: str = None, notes: str = None) -> str:
+    store = _require_store()
+    r = _find(store, id)
+    old_title = r.title() or ""
+    if title:
+        r.setTitle_(title)
+    if notes is not None:
+        r.setNotes_(notes)
+    if due_date:
+        _set_due(r, due_date)
+    ok, err = store.saveReminder_commit_error_(r, True, None)
+    if not ok:
+        raise RuntimeError(f"Could not update reminder: {err}")
+    return old_title
+
+
 def _do_complete(id: str) -> str:
     store = _require_store()
     r = _find(store, id)
@@ -230,6 +258,7 @@ def _run_isolated(op: str, **kwargs):
 def _worker_main(argv: list[str]) -> int:
     op = argv[0]
     fn = {"list": _do_list, "lists": _do_lists,
+          "create": _do_create, "update": _do_update,
           "complete": _do_complete, "delete": _do_delete}.get(op)
     try:
         if fn is None:
@@ -256,74 +285,30 @@ def handle_list(list: str = None, include_completed: bool = False) -> dict | str
 
 
 def handle_create(title: str, list: str = None, due_date: IsoDateTime | None = None, notes: str = None, recurrence: str = None) -> str:
-    """Create a reminder. recurrence is NOT supported (AppleScript limitation) — accepted but ignored."""
+    """Create a reminder. recurrence is daily, weekly, monthly or yearly, repeats from due_date and needs one."""
     if not title:
         raise ValueError("Missing required argument: title")
-
-    list_clause = f'list "{_escape(list)}"' if list else "default list"
-    props = [f'name:"{_escape(title)}"']
-    if notes:
-        props.append(f'body:"{_escape(notes)}"')
-
-    due_set = _due_date_script(due_date, "newReminder") if due_date else ""
-
-    script = f'''
-        tell application "Reminders"
-            set targetList to {list_clause}
-            set newReminder to make new reminder at end of targetList with properties {{{", ".join(props)}}}
-            {due_set}
-            return (name of targetList) & "|||" & (id of newReminder)
-        end tell
-        '''
-    result = run_osascript(script)
-    list_name, _, reminder_id = result.partition("|||")
+    if recurrence and recurrence not in _RECURRENCES:
+        raise ValueError(f"Invalid recurrence: {recurrence}. Use one of {', '.join(_RECURRENCES)}")
+    if recurrence and not due_date:
+        raise ValueError("recurrence needs a due_date to repeat from")
+    made = _run_isolated("create", title=title, list=list, due_date=due_date,
+                         notes=notes, recurrence=recurrence)
     # The id lets a later update/complete/delete be joined to this create in
     # mcp_tool_calls.result_id (task:80010ea1).
-    msg = f"Created reminder '{title}' in '{list_name}' (id {reminder_id.strip()})"
-    if recurrence:
-        msg += f" (recurrence '{recurrence}' NOT applied — unsupported via AppleScript)"
-    return msg
-
-
-def _act_on_reminder_script(reminder_id: str, action: str) -> str:
-    """Bulk-fetch ids per list to find the matching index, then act on it by
-    index (`reminder N of lst`) — avoids the slow per-item property scan."""
-    escaped = _escape(reminder_id)
-    return f'''
-        tell application "Reminders"
-            repeat with lst in lists
-                set idList to id of every reminder of lst
-                repeat with i from 1 to count of idList
-                    if (item i of idList) is "{escaped}" then
-                        set r to reminder i of lst
-                        set rName to name of r
-                        {action}
-                        return rName
-                    end if
-                end repeat
-            end repeat
-            error "Reminder not found: {escaped}"
-        end tell
-        '''
+    msg = f"Created reminder '{title}' in '{made['list']}' (id {made['id']})"
+    return msg + (f", repeats {recurrence}" if recurrence else "")
 
 
 def handle_update(id: str, title: str = None, due_date: IsoDateTime | None = None, notes: str = None) -> str:
     """Edit a reminder in place by its identifier: any of title, due_date
-    (ISO-8601), notes. Fields not passed are left unchanged. A due date can
-    be moved but not removed -- Reminders' AppleScript rejects both
-    `set due date to missing value` and `delete due date`."""
+    (ISO-8601), notes. Fields not passed are left unchanged, a repeat rule
+    included. A due date can be moved but not removed."""
     if not id:
         raise ValueError("Missing required argument: id")
-    actions = []
-    if title:
-        actions.append(f'set name of r to "{_escape(title)}"')
-    if notes is not None:
-        actions.append(f'set body of r to "{_escape(notes)}"')
-    if due_date:
-        actions.append(_due_date_script(due_date, "r"))
-    if not actions:
+    if not title and not due_date and notes is None:
         raise ValueError("Nothing to update: pass title, due_date or notes")
-    old = run_osascript(_act_on_reminder_script(id, "\n".join(actions)))
+    old = _run_isolated("update", id=id, title=title, due_date=due_date, notes=notes)
     changed = [k for k, v in (("title", title), ("due_date", due_date),
                               ("notes", notes is not None)) if v]
     return f"Updated '{old}': {', '.join(changed)}"
